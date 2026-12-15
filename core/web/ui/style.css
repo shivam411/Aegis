@@ -845,3 +845,14 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .chat-msg.you { align-self: flex-end; background: var(--accent-soft); border-color: transparent; }
 .chat-msg.pending { opacity: .6; }
 .chat-msg.error { color: var(--bad); }
+
+/* Settings: jump to a section */
+.section-nav {
+  position: sticky; top: 56px; z-index: 5;
+  display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  margin: 0 0 12px; padding: 8px 0;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+}
+.section-nav .btn { white-space: nowrap; }
+.section-nav .btn[aria-current="true"] { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.section-target { scroll-margin-top: 124px; }

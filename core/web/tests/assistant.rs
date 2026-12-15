@@ -30,3 +30,18 @@ async fn the_assistant_is_never_open_to_api_tokens() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");
     }
 }
+
+#[tokio::test]
+async fn deleting_the_server_is_never_open_to_api_tokens() {
+    let api = api().await;
+    let (status, _) = api.get("/api/v1/system/server").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = api
+        .call(
+            "POST",
+            "/api/v1/system/server/delete",
+            json!({"confirm": "delete server"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}

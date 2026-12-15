@@ -237,6 +237,9 @@ export const HELP = {
       ['Deploy group', 'Deploys every app at the branch\'s latest commit, in order.'],
       ['Deploy changed only', 'Skips apps with no changed watched files; reasons are listed.'],
       ['Roll back group', 'Returns apps switched by the last group deployment to their previous release.'],
+      ['Start / Restart / Stop group', 'Handles the apps one after another. The card shows their RAM and CPU together.'],
+      ['Ungroup', 'Deletes the group; its apps stay and deploy on their own again (admins).'],
+      ['Remove / Add to group', 'Take one app out, or tick apps on the Overview and add them to a group (admins).'],
       ['When an app fails…', 'Later apps are skipped; ticked, already switched apps roll back.'],
     ],
     roles: 'Everyone sees groups; deployers deploy and roll back; admins edit.',
@@ -436,6 +439,16 @@ export const HELP = {
     ],
     roles: 'Admins.',
     docs: 'system.md#storage',
+  },
+  'system.delete': {
+    title: 'Delete server',
+    summary: 'Removes every app and group from this server so it starts empty. You see what will be lost first and must type "delete server". Not possible while a deployment is running.',
+    controls: [
+      ['Deleted', 'Apps (stopped), releases, logs, secrets, domains, jobs and groups.'],
+      ['Kept', 'Users, API tokens, settings, the audit log, backups and HTTPS certificates.'],
+    ],
+    roles: 'The owner (first admin) only.',
+    docs: 'system.md#delete-server',
   },
   docker: {
     title: 'Docker',

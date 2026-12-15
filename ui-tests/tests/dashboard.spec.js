@@ -288,7 +288,7 @@ test('API tokens, theme, shortcuts and sign-out', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.locator('dialog[open]')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.locator('#signout').click();
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
   const after = await page.request.get('/api/v1/projects');
   expect(after.status()).toBe(401);

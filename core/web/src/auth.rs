@@ -142,6 +142,8 @@ fn user_only(path: &str) -> bool {
         || path == "/api/v1/system/prometheus"
         // The assistant reads every app's logs (owner only, see assistant.rs).
         || path.starts_with("/api/v1/system/assistant")
+        // Deleting every app (owner only, see server.rs).
+        || path.starts_with("/api/v1/system/server")
         // Disk use and cleanup; the server's Docker containers.
         || path.starts_with("/api/v1/system/storage")
         || path.starts_with("/api/v1/docker/")
@@ -206,7 +208,7 @@ pub(crate) fn required_role(method: &Method, path: &str) -> Role {
         // Variable names and their sources (never values).
         ["projects", _, "env"] if read => Role::Viewer,
         // Disk use is for admins; Docker has its own per-user permission.
-        ["system", "storage" | "assistant", ..] => Role::Admin,
+        ["system", "storage" | "assistant" | "server", ..] => Role::Admin,
         ["docker", ..] => Role::Viewer,
         _ if read => Role::Viewer,
         // Checking now and installing a new Aegis version.

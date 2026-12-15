@@ -23,6 +23,7 @@ mod resources;
 mod rollout;
 pub mod scan;
 mod secrets;
+mod server;
 mod sources;
 mod storage;
 mod updates;
@@ -58,6 +59,7 @@ pub use process::ProcessAction;
 pub use resources::{MetricsUpdate, ResourceOverview, HOST_SERIES};
 pub use rollout::{InstanceView, StandbyView};
 pub use scan::{ImportApp, ImportedApp, ScanCandidate, ScanResult};
+pub use server::{DeletedServer, ServerSummary};
 pub use sources::{AccessCheck, DeployKeyInfo};
 pub use storage::{
     AppStorage, CleanupResult, StorageCategory, StorageReport, CLEANUP_TARGETS, DEFAULT_LOG_DAYS,

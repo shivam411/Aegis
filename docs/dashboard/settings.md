@@ -4,6 +4,8 @@ Tab 5 of the [app page](app.md) (<kbd>5</kbd>). Admins change how the app is bui
 
 ![The Settings tab](../images/dashboard/app-settings.png)
 
+The page is long, so a row of section buttons stays at the top while you scroll (**Build & run**, **Live URL check**, **Variables**, **Repository**, **Env file**, **Domains**, **Secrets**, **Daily deploy**, **Webhook**, **About**, **Jobs**, **Hide app**, **Delete**). Click one to scroll there; the section in view is highlighted.
+
 ## Build and run
 
 A blank field means "use `aegis.toml`, or auto-detection".
@@ -19,7 +21,7 @@ A blank field means "use `aegis.toml`, or auto-detection".
 | **Health check timeout (seconds)** | Time to become healthy (1-3600; `[deploy] health_check_timeout_secs`, default 30). If missed, the deployment fails and the previous release keeps serving. Raise it for slow starters. |
 | **Live URL check** | Requested after go-live (e.g. your public domain). If not up within **Timeout** (default 30 s), the deployment rolls back and fails with the status seen (e.g. *HTTP 502*). **Accepted statuses**: `200` or a range like `200-399` (default `100-499`). **Check the URL now** tests once; **Check, and roll back if down** also restores the previous release. A first deployment has nothing to roll back to: it stays live and fails the check. |
 | **Drain timeout (seconds)** | Time for a stopping release to finish requests after SIGTERM before it is killed (0-3600; `[deploy] drain_timeout_secs`, default 10). Applies to releases built after the change. |
-| **Environment variables** | `NAME = value` rows, merged over `[env]` in `aegis.toml` and the [env file](#env-file). **Add variable** / **Remove**. Use [Secrets](#secrets) for passwords and keys. |
+| **Environment variables** | `NAME = value` rows, merged over `[env]` in `aegis.toml` and the [env file](#env-file). **Add variable** / **Remove**. **Paste a whole `.env` file** into a name field and each `KEY=value` line gets its own row (comments, `export`, quotes and multi-line quoted values are understood; a name that is already listed is updated). Use [Secrets](#secrets) for passwords and keys. |
 
 Card header:
 

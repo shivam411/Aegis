@@ -30,3 +30,14 @@ What Aegis keeps on disk, split into:
 **Automatic cleanup** does the same every hour. It is off until you tick it. Set how many days of logs to keep, then **Save**. Each cleanup is recorded as `StorageCleaned` in [Events](events.md).
 
 The table lists disk use per app.
+
+## Delete server
+
+The **owner** (the first admin) only; API tokens can never do it. **Delete server** removes every app and group so the server starts empty. Before anything happens, a warning lists what will be lost: the apps by name, how many are running (they stop at once), groups, domains that stop being served, jobs and secrets. You must then type `delete server`.
+
+- **Deleted:** every app (processes, releases, logs, secrets, domains, jobs, deploy keys, webhook secrets, schedules) and every group.
+- **Kept:** users, API tokens, server settings, the audit log, backups and HTTPS certificates on disk. Restore a backup from Account if you change your mind; take one first.
+- Not possible while a deployment is queued or running.
+- Recorded as `ServerDeleted` in [Events](events.md).
+
+Over the API: `GET /api/v1/system/server` (what would be deleted) and `POST /api/v1/system/server/delete` with `{"confirm": "delete server"}`, both for a signed-in owner.

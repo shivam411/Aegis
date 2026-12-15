@@ -11,6 +11,12 @@ test('system page shows updates and storage, and cleanup settings save', async (
   await expect(page.locator('[data-card="storage"] [data-storage-total]')).toBeVisible();
   await expect(page.locator('[data-card="storage"] [data-cat="old_builds"]')).toBeVisible();
 
+  // Dates read "05 December 2026 14:30".
+  await page.goto('/#/events');
+  await expect(page.locator('[data-events] li time').first()).toHaveText(/^\d{2} [A-Z][a-z]+ \d{4} \d{2}:\d{2}$/);
+  await page.goto('/#/system');
+  await expect(page.locator('[data-card="storage"] [data-storage-total]')).toBeVisible();
+
   await page.locator('#log-days').fill('9');
   await page.locator('#auto-clean').check();
   await page.locator('[data-action="save-auto"]').click();
@@ -54,4 +60,23 @@ test('log filters: level chips and regex search', async ({ page }) => {
   await expect(page.locator('[data-log-from]')).toBeVisible();
   await page.locator('[data-log-range]').selectOption('3600');
   await expect(page.locator('[data-log-from]')).toBeHidden();
+});
+
+test('delete server lists what is lost and needs the phrase typed', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/system');
+  const card = page.locator('[data-card="delete-server"]');
+  await expect(card).toBeVisible();
+  await card.locator('[data-action="delete-server"]').click();
+  const dlg = page.locator('dialog[open]');
+  await expect(dlg.locator('[data-delete-warnings]')).toContainText(/\d+ apps? with their releases/);
+  const confirmBtn = dlg.getByRole('button', { name: 'Delete everything' });
+  await expect(confirmBtn).toBeDisabled();
+  await dlg.getByLabel('Type delete server to confirm').fill('delete');
+  await expect(confirmBtn).toBeDisabled();
+  await dlg.getByLabel('Type delete server to confirm').fill('delete server');
+  await expect(confirmBtn).toBeEnabled();
+  // Not confirmed here: the later specs need the apps.
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
 });
