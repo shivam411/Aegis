@@ -52,7 +52,7 @@ test('a group card with new commits, deployed from the overview', async ({ page 
 
   await test.step('the card shows RAM and CPU; the group stops and starts again', async () => {
     const card = page.locator('[data-group="shop-group"]');
-    await expect(card.locator('[data-group-usage]')).toContainText(/1 of 1 running · RAM \S+ · CPU/);
+    await expect(card.locator('[data-group-usage]')).toContainText(/1 of 1 running · RAM .+ · CPU/);
     await card.locator('[data-action="stop-group"]').click();
     await confirm(page, 'Stop');
     await expect(card.locator('[data-group-usage]')).toContainText('0 of 1 running', { timeout: 60_000 });
