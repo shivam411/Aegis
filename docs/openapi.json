@@ -4337,6 +4337,96 @@
         }
       }
     },
+    "/api/v1/system/server": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "server_summary",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerSummaryDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/server/delete": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "delete_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Every app and group is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedServerDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The confirmation text is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A deployment is running, or an app could not be deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/storage": {
       "get": {
         "tags": [
@@ -5767,6 +5857,19 @@
         },
         "additionalProperties": false
       },
+      "DeleteServerRequest": {
+        "type": "object",
+        "required": [
+          "confirm"
+        ],
+        "properties": {
+          "confirm": {
+            "type": "string",
+            "description": "Must be `delete server`."
+          }
+        },
+        "additionalProperties": false
+      },
       "DeletedProjectDto": {
         "type": "object",
         "description": "What deleting an app did.",
@@ -5812,6 +5915,23 @@
           "stopped_processes": {
             "type": "integer",
             "description": "Processes (instances, standby) that were stopped.",
+            "minimum": 0
+          }
+        }
+      },
+      "DeletedServerDto": {
+        "type": "object",
+        "required": [
+          "apps",
+          "groups"
+        ],
+        "properties": {
+          "apps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "groups": {
+            "type": "integer",
             "minimum": 0
           }
         }
@@ -8686,6 +8806,53 @@
           "restart_required": {
             "type": "boolean",
             "description": "The running process still has the old value; restart it to apply."
+          }
+        }
+      },
+      "ServerSummaryDto": {
+        "type": "object",
+        "required": [
+          "apps",
+          "running",
+          "groups",
+          "domains",
+          "jobs",
+          "secrets",
+          "confirm_phrase"
+        ],
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every app's name; all of them are deleted."
+          },
+          "confirm_phrase": {
+            "type": "string",
+            "description": "The text `confirm` must equal."
+          },
+          "domains": {
+            "type": "integer",
+            "description": "Domains that stop being served.",
+            "minimum": 0
+          },
+          "groups": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "jobs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "running": {
+            "type": "integer",
+            "description": "How many of them are running now.",
+            "minimum": 0
+          },
+          "secrets": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
