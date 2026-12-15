@@ -6,9 +6,14 @@ Apps from the same repository and branch can form a **group**: one commit, one c
 
 A group is one card with its apps, each showing status, live version and new commits concerning it. Buttons (deployers and admins):
 
+- **Start group**, **Restart group**, **Stop group**: the apps one after another (Stop and Restart show while any app runs; Start while one is stopped). A confirmation lists the apps.
 - **Deploy group**: every app at the branch's latest commit.
 - **Deploy changed only**: apps whose watch paths changed since their live commit (never-deployed apps go too).
 - **Roll back group**: apps switched by the latest group deployment return to their previous release.
+
+Each card shows how many apps run and their **RAM and CPU together**; the group page adds each app's own usage and refreshes it every few seconds.
+
+Admins also get **Ungroup** on the card (deletes the group, apps keep running and deploy on their own again) and **Remove** beside each app. To add apps, tick them on the Overview and choose **Add to group** (a repository group only takes apps from its repository and branch; a virtual group takes any app), or use **Add app** on the group page.
 
 During a run the card shows each app's progress (deploying, deployed, skipped, failed, rolled back). Ungrouped apps appear below.
 

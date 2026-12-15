@@ -435,4 +435,17 @@ async fn a_virtual_group_deploys_apps_from_their_own_sources() {
         .unwrap();
     assert!(renamed.is_virtual());
     assert_eq!(renamed.members.len(), 2);
+
+    // Delete server: the warning counts what is there, then everything goes.
+    let summary = control.server_summary().await.unwrap();
+    assert_eq!(summary.apps.len(), 2);
+    assert_eq!(summary.running, 2);
+    assert_eq!(summary.groups, 1);
+    let deleted = control.delete_server().await.unwrap();
+    assert_eq!((deleted.apps, deleted.groups), (2, 1));
+    assert!(control.list_projects().is_empty());
+    assert!(control.list_groups().is_empty());
+    assert_eq!(events(&control, "ServerDeleted").await.len(), 1);
+    let empty = control.server_summary().await.unwrap();
+    assert!(empty.apps.is_empty() && empty.groups == 0 && empty.running == 0);
 }

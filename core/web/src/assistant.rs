@@ -56,7 +56,8 @@ pub struct AssistantReplyDto {
     pub cost_usd: Option<f64>,
 }
 
-async fn require_owner(st: &AppState, principal: &Principal) -> ApiResult<()> {
+/// Only the owner (the first admin), signed in, passes; API tokens never do.
+pub(crate) async fn require_owner(st: &AppState, principal: &Principal) -> ApiResult<()> {
     if let Principal::User { username, .. } = principal {
         let owner = st.auth.owner().await.map_err(ApiError::internal)?;
         if owner.as_deref() == Some(username) {
@@ -64,7 +65,7 @@ async fn require_owner(st: &AppState, principal: &Principal) -> ApiResult<()> {
         }
     }
     Err(ApiError::forbidden(
-        "Only the owner (the first admin) can use the assistant",
+        "Only the owner (the first admin) can do this",
     ))
 }
 

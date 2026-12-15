@@ -20,6 +20,7 @@ mod guard;
 mod jobs;
 mod metrics;
 mod resources;
+mod server;
 mod sources;
 pub mod storage;
 pub mod tls;
@@ -291,7 +292,8 @@ impl Modify for SecuritySchemes {
         update::update_status, update::check_update, update::apply_update,
         metrics::prometheus_status, metrics::set_prometheus, metrics::grafana_dashboard,
         assistant::assistant_status, assistant::set_assistant, assistant::install_assistant,
-        assistant::set_assistant_credential, assistant::ask_assistant
+        assistant::set_assistant_credential, assistant::ask_assistant,
+        server::server_summary, server::delete_server
     ),
     components(schemas(
         StatusDto, ProjectDto, ScheduleDto, ProcessDto, InstanceDto, StandbyDto, ReleaseDto,
@@ -313,7 +315,7 @@ impl Modify for SecuritySchemes {
         SetSecretRequest, SecretSaved, DiffLineDto, ConfigPreviewDto, WebhookDeliveryDto,
         WebhookStatusDto, backup::BackupDto, backup::CreateBackupRequest,
         update::UpdateStatusDto, update::LatestReleaseDto, update::LastUpdateDto,
-        update::ApplyUpdateRequest, metrics::PrometheusDto, metrics::SetPrometheusRequest, assistant::AssistantDto, assistant::SetAssistantRequest, assistant::AssistantCredentialRequest, assistant::AssistantChatRequest, assistant::AssistantReplyDto, sources::DeployKeyDto, sources::CreateDeployKeyRequest,
+        update::ApplyUpdateRequest, metrics::PrometheusDto, metrics::SetPrometheusRequest, assistant::AssistantDto, assistant::SetAssistantRequest, assistant::AssistantCredentialRequest, assistant::AssistantChatRequest, assistant::AssistantReplyDto, server::ServerSummaryDto, server::DeleteServerRequest, server::DeletedServerDto, sources::DeployKeyDto, sources::CreateDeployKeyRequest,
         sources::AccessCheckDto, sources::CheckAccessRequest, sources::ScanInfoDto,
         sources::ScanRequest, sources::ScanWarningDto, sources::StartHintDto,
         sources::ScanCandidateDto, sources::ScanResultDto, sources::ImportAppRequest,
@@ -380,6 +382,8 @@ pub fn router(state: AppState) -> Router {
             put(assistant::set_assistant_credential),
         )
         .route("/system/assistant/chat", post(assistant::ask_assistant))
+        .route("/system/server", get(server::server_summary))
+        .route("/system/server/delete", post(server::delete_server))
         .route("/system/storage", get(storage::storage))
         .route("/system/storage/cleanup", post(storage::cleanup))
         .route("/system/storage/auto", put(storage::set_auto))

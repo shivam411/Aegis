@@ -88,18 +88,32 @@ function fmtAgo(iso) {
   return `${fmtDuration(diff).split(' ')[0]} ago`;
 }
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/** "05 December 2026" in the browser's time zone. */
+function fmtDay(d) {
+  return `${pad2(d.getDate())} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/** "05 December 2026 14:30" (dd month yyyy HH:MM, 24-hour). */
+function fmtDateTime(d) {
+  return `${fmtDay(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 function fmtTime(iso) {
   const t = parseTime(iso);
   if (t === null) return '–';
-  const d = new Date(t);
-  const sameDay = d.toDateString() === new Date().toDateString();
-  return sameDay
-    ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return fmtDateTime(new Date(t));
 }
 
 function timeEl(iso, text) {
-  return h('time', { datetime: iso, title: iso ? new Date(iso).toLocaleString() : '' }, text ?? fmtTime(iso));
+  const t = parseTime(iso);
+  const title = t === null ? '' : `${fmtDateTime(new Date(t))}:${pad2(new Date(t).getSeconds())}`;
+  return h('time', { datetime: iso, title }, text ?? fmtTime(iso));
 }
 
 function shortId(id) {
@@ -1438,6 +1452,12 @@ function appsToolbar(apps, selected, view, setView, redraw, reload) {
           onclick: (e) => groupSelection(chosen, e.currentTarget, () => { selected.clear(); reload().catch(() => {}); }),
         }, 'Group'));
       }
+      if (can('admin')) {
+        parts.push(h('button', {
+          class: 'btn small', type: 'button', 'data-bulk': 'add-to-group', title: 'Add the selected apps to an existing group',
+          onclick: (e) => addToGroup(chosen, e.currentTarget, () => { selected.clear(); reload().catch(() => {}); }),
+        }, 'Add to group'));
+      }
       parts.push(h('button', { class: 'btn small ghost', type: 'button', 'data-bulk': 'clear', onclick: () => { selected.clear(); redraw(); } }, 'Clear'));
     }
   }
@@ -1507,6 +1527,42 @@ async function groupSelection(apps, btn, after) {
   if (res) after();
 }
 
+/** Adds the chosen apps to an existing group that can take them. */
+async function addToGroup(apps, btn, after) {
+  const groups = await run(btn, () => api('GET', '/groups'));
+  if (!groups) return;
+  // A repository group takes apps from its repository and branch only.
+  const fits = groups.filter((g) => g.virtual || apps.every((a) => eligibleApps([a], g.repository_url, g.branch, g.id).length));
+  if (!fits.length) {
+    toast(groups.length
+      ? 'No group can take these apps: a repository group only takes apps deployed from its repository and branch'
+      : 'There is no group yet; select two or more apps and choose Group', 'bad');
+    return;
+  }
+  const pick = h('select', { id: 'add-to-group-pick', 'aria-label': 'Group' }, fits.map((g) => h('option', { value: g.id }, g.name)));
+  const result = await modal((dlg) =>
+    h('form', { method: 'dialog' },
+      h('div', { class: 'dialog-body' },
+        h('h2', {}, `Add ${apps.length} app${apps.length === 1 ? '' : 's'} to a group`),
+        h('p', { class: 'muted small' }, `${apps.map((p) => p.name).join(', ')}. They are added at the end of the deploy order.`),
+        h('div', { class: 'field' }, h('label', { for: 'add-to-group-pick' }, 'Group'), pick)),
+      h('div', { class: 'form-actions' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dlg.close('cancel') }, 'Cancel'),
+        h('button', { class: 'btn primary', value: 'ok', type: 'submit', 'data-confirm': '' }, 'Add to group'))));
+  if (result !== 'ok') return;
+  const failed = [];
+  for (const a of apps) {
+    try {
+      await api('POST', `/groups/${enc(pick.value)}/members`, { project: a.id, watch_paths: [] });
+    } catch (err) {
+      failed.push(`${a.name}: ${err.message}`);
+    }
+  }
+  const done = apps.length - failed.length;
+  toast(`${done} app${done === 1 ? '' : 's'} added${failed.length ? `; ${failed.length} failed: ${failed.join('; ')}` : ''}`, failed.length ? 'bad' : '');
+  after();
+}
+
 function appCard(project, activeDeployment, reload, sel) {
   const p = project.process;
   return h('article', { class: 'card app-card', 'data-app': project.name },
@@ -1540,7 +1596,7 @@ const GROUP_RUN_KIND = { Running: 'info', Success: 'ok', Failed: 'bad', RolledBa
 const MEMBER_RUN_KIND = { deployed: 'ok', skipped: '', failed: 'bad', rolled_back: 'warn', deploying: 'info', pending: '' };
 
 /** Deploy all, deploy the changed apps only, or roll back a group. */
-function groupButtons(group, after, { small = true } = {}) {
+function groupButtons(group, after, { small = true, projectOf = () => null } = {}) {
   const cls = small ? 'btn small' : 'btn';
   if (!can('deployer')) return [];
   const deploy = (onlyChanged) => async (e) => {
@@ -1562,11 +1618,48 @@ function groupButtons(group, after, { small = true } = {}) {
     if (res && after) after();
   };
   const busy = group.last_deployment?.status === 'Running';
+  // Start, stop and restart the apps one after another (like the bulk bar).
+  const members = group.members.map((m) => projectOf(m.project_id)).filter(Boolean);
+  const live = members.filter((p) => ['Running', 'Backoff'].includes(p.process?.status)).length;
+  const control = (action, label, danger) => h('button', {
+    class: `${cls}${danger ? ' danger' : ''}`,
+    type: 'button',
+    'data-action': `${action}-group`,
+    onclick: (e) => bulkAction(action, members, e.currentTarget, async () => { if (after) await after(); }),
+  }, label);
+  const power = [];
+  if (live) power.push(control('restart', 'Restart group'), control('stop', 'Stop group', true));
+  if (live < members.filter((p) => p.current_release).length) power.push(control('start', 'Start group'));
   return [
     h('button', { class: `${cls} primary`, type: 'button', 'data-action': 'deploy-group', disabled: busy, onclick: deploy(false) }, 'Deploy group'),
     h('button', { class: cls, type: 'button', 'data-action': 'deploy-changed', disabled: busy, onclick: deploy(true) }, 'Deploy changed only'),
     h('button', { class: cls, type: 'button', 'data-action': 'rollback-group', disabled: busy, onclick: rollback }, 'Roll back group'),
+    ...power,
   ];
+}
+
+/** Memory and CPU in use by a group's apps, and how many are running. */
+function groupUsage(group, projectOf) {
+  const u = { memory: 0, cpu: 0, running: 0, total: group.members.length, known: false };
+  for (const m of group.members) {
+    const p = projectOf(m.project_id);
+    if (!p) continue;
+    if (['Running', 'Backoff'].includes(p.process?.status)) u.running += 1;
+    if (p.usage) {
+      u.known = true;
+      u.memory += p.usage.memory_bytes || 0;
+      u.cpu += p.usage.cpu_cores || 0;
+    }
+  }
+  return u;
+}
+
+function groupUsageText(u) {
+  return `${u.running} of ${u.total} running · RAM ${u.known ? fmtBytes(u.memory) : '–'} · CPU ${u.known ? fmtCores(u.cpu) : '–'}`;
+}
+
+function memberUsageText(p) {
+  return p?.usage ? `${fmtBytes(p.usage.memory_bytes)} · ${fmtCores(p.usage.cpu_cores)}` : '–';
 }
 
 function groupRunPill(run) {
@@ -1581,6 +1674,29 @@ function groupSource(group) {
 
 /** Overview: a group as one card with its apps inside. */
 function groupCard(group, projects, active, reload) {
+  const projectOf = (id) => projects.get(id);
+  const removeMember = (m) => {
+    const btn = h('button', { class: 'btn small ghost', type: 'button', 'data-action': 'ungroup-app', 'aria-label': `Remove ${m.name} from ${group.name}` }, 'Remove');
+    btn.addEventListener('click', async () => {
+      if (!(await confirmDialog({ title: `Remove ${m.name} from ${group.name}?`, message: 'The app stays; it is deployed on its own again.', confirmLabel: 'Remove' }))) return;
+      const members = group.members.filter((x) => x.project_id !== m.project_id).map((x) => ({ project: x.project_id, watch_paths: x.watch_paths }));
+      const res = await run(btn, () => api('PUT', `/groups/${enc(group.id)}/members`, { members }), `${m.name} removed from the group`);
+      if (res) reload();
+    });
+    return btn;
+  };
+  const ungroupBtn = h('button', { class: 'btn small danger', type: 'button', 'data-action': 'ungroup' }, 'Ungroup');
+  ungroupBtn.addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: `Ungroup ${group.name}?`,
+      message: `The group is deleted. Its ${group.members.length} app${group.members.length === 1 ? '' : 's'} keep running and are deployed on their own again; the group's webhook stops working.`,
+      confirmLabel: 'Ungroup',
+      danger: true,
+    });
+    if (!ok) return;
+    const res = await run(ungroupBtn, () => api('DELETE', `/groups/${enc(group.id)}`), `${group.name} ungrouped`);
+    if (res !== undefined) reload();
+  });
   const runOf = (id) => group.last_deployment?.members.find((m) => m.project_id === id);
   const rows = group.members.map((m) => {
     const p = projects.get(m.project_id);
@@ -1594,7 +1710,8 @@ function groupCard(group, projects, active, reload) {
           ? pill(run.status, MEMBER_RUN_KIND[run.status] ?? '')
           : (p?.updates?.relevant && !p.updates.up_to_date && p.updates.behind > 0
             ? h('span', { 'data-changed': '' }, pill('Changed since live', 'info'))
-            : null)));
+            : null)),
+      can('admin') ? h('td', {}, removeMember(m)) : null);
   });
   const changed = group.members.filter((m) => {
     const u = projects.get(m.project_id)?.updates;
@@ -1611,10 +1728,11 @@ function groupCard(group, projects, active, reload) {
           behind > 0 ? pill(`${behind} new commit${behind === 1 ? '' : 's'} · ${changed} app${changed === 1 ? '' : 's'} changed`, 'info') : null),
         groupRunPill(group.last_deployment)),
       h('div', { class: 'source muted truncate', title: groupSource(group) }, groupSource(group)),
+      h('div', { class: 'muted small', 'data-group-usage': '' }, groupUsageText(groupUsage(group, projectOf))),
       h('table', { class: 'table compact' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'App'), h('th', {}, 'Status'), h('th', {}, 'Version'), h('th', {}, ''))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'App'), h('th', {}, 'Status'), h('th', {}, 'Version'), h('th', {}, ''), can('admin') ? h('th', {}, '') : null)),
         h('tbody', {}, rows))),
-    h('div', { class: 'actions' }, groupButtons(group, reload)));
+    h('div', { class: 'actions' }, groupButtons(group, reload, { projectOf }), can('admin') ? ungroupBtn : null));
 }
 
 /** The form fields of a group (name, repository, branch, on failure). */
@@ -1700,13 +1818,15 @@ async function groupPage(main, ctx, key) {
     if (res) await reload();
   };
   const memberList = () => group.members.map((m) => ({ project: m.project_id, watch_paths: m.watch_paths }));
+  const projectOf = (id) => projects.find((p) => p.id === id);
 
   const draw = () => {
     replace(header, h('div', { class: 'page-header' },
       h('h1', {}, group.name), helpButton('groups'), groupRunPill(group.last_deployment),
       h('span', { 'data-group-updates': '' }),
-      h('div', { class: 'spacer' }), groupButtons(group, reload, { small: false }),
-      h('div', { class: 'subtitle muted small' }, `${groupSource(group)} · ${group.members.length} app${group.members.length === 1 ? '' : 's'}`)));
+      h('div', { class: 'spacer' }), groupButtons(group, reload, { small: false, projectOf }),
+      h('div', { class: 'subtitle muted small' }, `${groupSource(group)} · ${group.members.length} app${group.members.length === 1 ? '' : 's'} · `,
+        h('span', { 'data-group-usage': '' }, groupUsageText(groupUsage(group, projectOf))))));
 
     const admin = can('admin');
     const rows = group.members.map((m, i) => {
@@ -1737,6 +1857,7 @@ async function groupPage(main, ctx, key) {
         h('td', {}, `${i + 1}.`),
         h('td', {}, h('a', { href: `#/apps/${enc(m.name)}` }, m.name), m.source_subdir ? h('div', { class: 'muted small mono' }, m.source_subdir) : null),
         h('td', { class: 'mono small' }, m.current_release || '–', m.commit ? h('div', { class: 'muted' }, m.commit.slice(0, 10)) : null),
+        h('td', { class: 'small', 'data-member-usage': m.project_id }, memberUsageText(projectOf(m.project_id))),
         h('td', { 'data-member-updates': '' }),
         h('td', {}, last ? pill(last.status, MEMBER_RUN_KIND[last.status] ?? '') : null, last?.reason ? h('div', { class: 'muted small' }, last.reason) : null),
         group.virtual ? null : h('td', {}, h('div', { class: 'row' }, watch, admin ? saveBtn : null)),
@@ -1750,7 +1871,7 @@ async function groupPage(main, ctx, key) {
           : 'Deployed in this order. An app with watch paths is only deployed by "Deploy changed only" (and the webhook) when a file matching them changed since its live commit; without watch paths, any change counts.'),
         group.members.length
           ? h('table', { class: 'table' },
-            h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'App'), h('th', {}, 'Live'), h('th', {}, 'Changes'), h('th', {}, 'Last group deployment'), group.virtual ? null : h('th', {}, 'Watch paths'), admin ? h('th', {}, '') : null)),
+            h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'App'), h('th', {}, 'Live'), h('th', {}, 'Memory · CPU'), h('th', {}, 'Changes'), h('th', {}, 'Last group deployment'), group.virtual ? null : h('th', {}, 'Watch paths'), admin ? h('th', {}, '') : null)),
             h('tbody', {}, rows))
           : h('p', {}, 'No apps yet.'),
         admin ? addMemberForm() : null));
@@ -1831,6 +1952,17 @@ async function groupPage(main, ctx, key) {
 
   draw();
   append(main, h('a', { class: 'small', href: '#/' }, '← Overview'), header, body);
+  // Usage changes without events: refresh just those numbers.
+  every(ctx, 5000, async () => {
+    try {
+      projects = await api('GET', '/projects');
+    } catch {
+      return;
+    }
+    if (!ctx.alive()) return;
+    for (const el of main.querySelectorAll('[data-group-usage]')) el.textContent = groupUsageText(groupUsage(group, projectOf));
+    for (const el of main.querySelectorAll('[data-member-usage]')) el.textContent = memberUsageText(projectOf(el.dataset.memberUsage));
+  });
   const later = debounce(reload, 300);
   onEvents(ctx, (e) => {
     if (e.payload?.group_id === group.id || group.members.some((m) => m.project_id === e.payload?.project_id)) later();
@@ -2509,7 +2641,7 @@ function logViewer(ctx, target, opts = {}) {
     const t = new Date(l.timestamp);
     const ok = !Number.isNaN(t.getTime());
     return h('div', { class: `line lvl-${l._lvl}` },
-      h('span', { class: 'ts', title: ok ? t.toLocaleString() : '' }, ok ? t.toLocaleTimeString([], { hour12: false }) : ''), text);
+      h('span', { class: 'ts', title: ok ? fmtDateTime(t) : '' }, ok ? t.toLocaleTimeString([], { hour12: false }) : ''), text);
   };
 
   const updateCounter = () => {
@@ -2764,15 +2896,87 @@ function settingsInputs(values, placeholders = {}) {
   return { inputs, layout };
 }
 
+const ENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+
+/** Index of the first closing quote in `text` (backslash escapes in double quotes), or -1. */
+function closingQuote(text, quote) {
+  for (let i = 0; i < text.length; i += 1) {
+    if (quote === '"' && text[i] === '\\') i += 1;
+    else if (text[i] === quote) return i;
+  }
+  return -1;
+}
+
+/**
+ * The [name, value] pairs of a .env file's text: comments, `export`,
+ * single and double quotes (and quoted values over several lines).
+ */
+function parseEnvText(text) {
+  const out = [];
+  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = lines[i].match(ENV_LINE);
+    if (!m) continue;
+    let value = m[2];
+    const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
+    if (quote) {
+      let body = value.slice(1);
+      while (closingQuote(body, quote) === -1 && i + 1 < lines.length) {
+        i += 1;
+        body += `\n${lines[i]}`;
+      }
+      const end = closingQuote(body, quote);
+      value = end === -1 ? body : body.slice(0, end);
+      if (quote === '"') value = value.replace(/\\(["\\n])/g, (_, c) => (c === 'n' ? '\n' : c));
+    } else {
+      value = value.replace(/\s+#.*$/, '').trim();
+    }
+    out.push([m[1], value]);
+  }
+  return out;
+}
+
+/** Text that is a .env file: only KEY=value lines (and comments). */
+function isEnvFile(text) {
+  const lines = String(text).split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
+  return lines.length > 0 && lines.every((l) => ENV_LINE.test(l));
+}
+
 /** Rows of NAME = value inputs; `read()` returns an object or throws. */
 function envEditor(values, idPrefix) {
   const rows = h('div', { class: 'env-rows' });
+  // Pasting a .env file fills one row per variable (like Vercel).
+  const fill = (found, from) => {
+    let target = from;
+    for (const [name, value] of found) {
+      const dup = [...rows.children].find((r) => r !== target && r.children[0].value.trim() === name);
+      if (dup) {
+        dup.children[2].value = value;
+        continue;
+      }
+      if (!target || target.children[0].value.trim() || target.children[2].value) target = addRow().parentElement;
+      target.children[0].value = name;
+      target.children[2].value = value;
+      target = null;
+    }
+    toast(`${found.length} variable${found.length === 1 ? '' : 's'} filled in; check them, then save`);
+  };
+  const onPaste = (isName, getRow) => (e) => {
+    const text = e.clipboardData?.getData('text') || '';
+    const found = parseEnvText(text);
+    // In a name field one KEY=value is enough; in a value field only a whole .env file is.
+    if (!found.length || (isName ? !(text.includes('\n') || ENV_LINE.test(text)) : !(text.includes('\n') && isEnvFile(text)))) return;
+    e.preventDefault();
+    fill(found, getRow());
+  };
   const addRow = (name = '', value = '') => {
     const n = rows.children.length;
     const nameIn = h('input', { class: 'mono', value: name, placeholder: 'NAME', 'aria-label': `Variable ${n + 1} name`, id: `${idPrefix}-name-${n}` });
     const valueIn = h('input', { class: 'mono', value, placeholder: 'value', 'aria-label': `Variable ${n + 1} value` });
     const row = h('div', { class: 'env-row' }, nameIn, h('span', { class: 'muted' }, '='), valueIn,
       h('button', { class: 'btn small', type: 'button', 'aria-label': 'Remove variable', onclick: () => row.remove() }, 'Remove'));
+    nameIn.addEventListener('paste', onPaste(true, () => row));
+    valueIn.addEventListener('paste', onPaste(false, () => row));
     rows.append(row);
     return nameIn;
   };
@@ -3379,7 +3583,7 @@ async function settingsTab(body, ctx) {
       h('div', { class: 'form-actions' }, checkNowBtn, ' ', rollbackNowBtn)),
     h('fieldset', { class: 'field env' },
       h('legend', {}, 'Environment variables'),
-      h('span', { class: 'hint' }, 'Merged over [env] in aegis.toml and over the env file, and written into each release. Use Secrets for passwords and keys.'),
+      h('span', { class: 'hint' }, 'Merged over [env] in aegis.toml and over the env file, and written into each release. Use Secrets for passwords and keys. Paste a whole .env file into a name field and every KEY=value line gets its own row.'),
       env.el),
     h('div', { class: 'form-actions' }, saveBtn)));
 
@@ -3424,7 +3628,58 @@ async function settingsTab(body, ctx) {
         h('div', {}, h('dt', {}, 'Created'), h('dd', {}, timeEl(project.created_at)))),
       h('p', { class: 'muted small' }, 'Source: ', sourceText(project))));
 
-  append(body, h('div', { class: 'grid' }, settingsForm, repositoryCard(ctx, rerender), envCard(ctx, rerender), domainsCard(ctx), secretsCard(ctx), h('div', { class: 'grid two' }, scheduleForm, webhookCard(ctx)), info, jobsCard(ctx), hideCard(ctx, rerender), dangerCard(ctx)));
+  const repoEl = repositoryCard(ctx, rerender);
+  const envFileEl = envCard(ctx, rerender);
+  const domainsEl = domainsCard(ctx);
+  const secretsEl = secretsCard(ctx);
+  const webhookEl = webhookCard(ctx);
+  const jobsEl = jobsCard(ctx);
+  const hideEl = hideCard(ctx, rerender);
+  const dangerEl = dangerCard(ctx);
+  const nav = sectionNav([
+    ['Build & run', settingsForm],
+    ['Live URL check', settingsForm.querySelector('[data-card="live-check"]')],
+    ['Variables', settingsForm.querySelector('fieldset.env')],
+    ['Repository', repoEl],
+    ['Env file', envFileEl],
+    ['Domains', domainsEl],
+    ['Secrets', secretsEl],
+    ['Daily deploy', scheduleForm],
+    ['Webhook', webhookEl],
+    ['About', info],
+    ['Jobs', jobsEl],
+    ['Hide app', hideEl],
+    ['Delete', dangerEl],
+  ]);
+  append(body, nav, h('div', { class: 'grid' }, settingsForm, repoEl, envFileEl, domainsEl, secretsEl, h('div', { class: 'grid two' }, scheduleForm, webhookEl), info, jobsEl, hideEl, dangerEl));
+}
+
+/** A sticky row of buttons that scroll a long page to its sections; the one in view is marked. */
+function sectionNav(items) {
+  const list = items.filter(([, el]) => el);
+  const smooth = !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const links = list.map(([label, el]) => {
+    el.classList.add('section-target');
+    return h('button', {
+      class: 'btn small ghost', type: 'button', 'data-section': label,
+      onclick: () => el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' }),
+    }, label);
+  });
+  if ('IntersectionObserver' in window) {
+    const seen = new Set();
+    const mark = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        const i = list.findIndex(([, el]) => el === e.target);
+        if (e.isIntersecting) seen.add(i);
+        else seen.delete(i);
+      }
+      if (!seen.size) return;
+      const current = Math.min(...seen);
+      links.forEach((l, i) => (i === current ? l.setAttribute('aria-current', 'true') : l.removeAttribute('aria-current')));
+    }, { rootMargin: '-120px 0px -55% 0px' });
+    for (const [, el] of list) mark.observe(el);
+  }
+  return h('nav', { class: 'section-nav', 'aria-label': 'Jump to a section' }, links);
 }
 
 const JOB_PRESETS = [
@@ -4005,7 +4260,7 @@ const TLS_LABELS = {
 function certPill(domain) {
   const c = domain.cert;
   if (!c) return pill(domain.tls === 'off' ? 'HTTP only' : 'Proxy off', '');
-  const until = c.not_after ? ` until ${new Date(c.not_after).toLocaleDateString()}` : '';
+  const until = c.not_after ? ` until ${fmtDay(new Date(c.not_after))}` : '';
   switch (c.state) {
     case 'valid': return pill('HTTPS', 'ok');
     case 'expiring': return pill('Renewing', 'warn');
@@ -4078,7 +4333,7 @@ function domainsCard(ctx) {
           h('td', { 'data-label': 'TLS' }, TLS_LABELS[d.tls] || d.tls),
           h('td', { 'data-label': 'Certificate', title: d.cert?.message || '' },
             certPill(d),
-            d.cert?.not_after ? h('div', { class: 'small muted' }, `Expires ${new Date(d.cert.not_after).toLocaleDateString()}`) : null,
+            d.cert?.not_after ? h('div', { class: 'small muted' }, `Expires ${fmtDay(new Date(d.cert.not_after))}`) : null,
             d.cert?.message && ['error', 'disabled', 'pending', 'on_demand'].includes(d.cert.state)
               ? h('div', { class: 'small muted' }, d.cert.message) : null),
           h('td', { class: 'actions' }, removeBtn));
@@ -5715,7 +5970,57 @@ async function systemPage(main, ctx) {
     return;
   }
   append(main, pageHeader('System', 'system'),
-    h('div', { class: 'grid' }, updatesSystemCard(ctx), storageCard(ctx)));
+    h('div', { class: 'grid' }, updatesSystemCard(ctx), storageCard(ctx), deleteServerCard(ctx)));
+}
+
+/** System: delete every app and group. Only the owner gets the card (others get a 403 and see nothing). */
+function deleteServerCard(ctx) {
+  const button = h('button', { class: 'btn danger', type: 'button', 'data-action': 'delete-server' }, 'Delete server…');
+  button.addEventListener('click', () => deleteServerDialog(button));
+  const section = h('section', { class: 'card danger-zone', id: 'delete-server', 'data-card': 'delete-server', hidden: true },
+    cardHeader('Delete server', 'system.delete'),
+    h('div', { class: 'card-body' },
+      h('p', { class: 'muted small' }, 'Removes every app and group from this server: processes stop and releases, logs, secrets, domains and jobs are deleted. Users, API tokens, settings, the audit log and backups stay. You see a list of what will be lost first.'),
+      h('div', { class: 'form-actions' }, button)));
+  api('GET', '/system/server').then(() => { if (ctx.alive()) section.hidden = false; }).catch(() => {});
+  return section;
+}
+
+/** Lists what will be lost; the server is deleted only after "delete server" is typed. */
+async function deleteServerDialog(btn) {
+  const s = await run(btn, () => api('GET', '/system/server'));
+  if (!s) return;
+  if (!s.apps.length && !s.groups) {
+    toast('There is nothing on this server to delete');
+    return;
+  }
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const typed = h('input', { id: 'delete-server-confirm', autocomplete: 'off', spellcheck: 'false' });
+  const ok = h('button', { class: 'btn danger', value: 'ok', type: 'submit', disabled: true, 'data-confirm': '' }, 'Delete everything');
+  typed.addEventListener('input', () => { ok.disabled = typed.value.trim() !== s.confirm_phrase; });
+  const shown = s.apps.slice(0, 15);
+  const result = await modal((dlg) =>
+    h('form', { method: 'dialog' },
+      h('div', { class: 'dialog-body' },
+        h('h2', {}, 'Delete this server?'),
+        h('div', { class: 'alert', role: 'alert' }, 'This cannot be undone. Take a backup first if you may need any of it (Account → Backups).'),
+        h('p', { class: 'small' }, 'Everything below is deleted now:'),
+        h('ul', { class: 'small', 'data-delete-warnings': '' },
+          h('li', {}, `${plural(s.apps.length, 'app')} with their releases, logs, secrets, deploy keys, webhook secrets and schedules: ${shown.join(', ')}${s.apps.length > shown.length ? `, and ${s.apps.length - shown.length} more` : ''}`),
+          s.running ? h('li', {}, `${plural(s.running, 'running app')} stop immediately; visitors get errors`) : null,
+          s.groups ? h('li', {}, `${plural(s.groups, 'group')}`) : null,
+          s.domains ? h('li', {}, `${plural(s.domains, 'domain')} stop being served`) : null,
+          s.jobs ? h('li', {}, `${plural(s.jobs, 'job')} and their run history`) : null,
+          s.secrets ? h('li', {}, plural(s.secrets, 'secret')) : null),
+        h('p', { class: 'small muted' }, 'Kept: users, API tokens, server settings, the audit log, backups and HTTPS certificates on disk.'),
+        h('div', { class: 'field' }, h('label', { for: 'delete-server-confirm' }, 'Type ', h('code', {}, s.confirm_phrase), ' to confirm'), typed)),
+      h('div', { class: 'form-actions' },
+        h('button', { class: 'btn', type: 'button', onclick: () => dlg.close('cancel') }, 'Cancel'),
+        ok)));
+  if (result !== 'ok') return;
+  const done = await run(btn, () => api('POST', '/system/server/delete', { confirm: typed.value.trim() }),
+    (r) => `Server deleted: ${plural(r.apps, 'app')} and ${plural(r.groups, 'group')} removed`);
+  if (done) go('/');
 }
 
 function updatesSystemCard(ctx) {
