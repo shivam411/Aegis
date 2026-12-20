@@ -158,6 +158,9 @@ class ApiError extends Error {
 }
 
 const state = {
+  // The server being managed: "local" (the one this dashboard is served from) or a server id.
+  server: (() => { try { return localStorage.getItem('aegis.server') || 'local'; } catch { return 'local'; } })(),
+  servers: [],
   session: null,
   csrf: null,
   projects: [],
@@ -167,6 +170,25 @@ const state = {
   eventListeners: new Set(),
   shell: null,
 };
+
+/** What lives on the hub itself (accounts, tokens, the server list); everything else follows the chosen server. */
+const HUB_LOCAL = /^\/(auth|users|tokens|servers)(\/|$|\?)/;
+
+/** The URL for an API path, aimed at the server being managed. */
+function apiUrl(path) {
+  const scoped = state.server !== 'local' && !HUB_LOCAL.test(path);
+  return `/api/v1${scoped ? `/servers/${encodeURIComponent(state.server)}` : ''}${path}`;
+}
+
+/** Same for a full URL that starts with /api/v1 (streams). */
+function scopeUrl(url) {
+  return url.startsWith('/api/v1/') ? apiUrl(url.slice('/api/v1'.length)) : url;
+}
+
+function setServer(id) {
+  try { localStorage.setItem('aegis.server', id); } catch { /* private mode */ }
+  state.server = id;
+}
 
 async function api(method, path, body) {
   const opts = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
@@ -178,7 +200,7 @@ async function api(method, path, body) {
   }
   let res;
   try {
-    res = await fetch(`/api/v1${path}`, opts);
+    res = await fetch(apiUrl(path), opts);
   } catch {
     throw new ApiError(0, 'network', 'Could not reach the Aegis daemon');
   }
@@ -403,7 +425,7 @@ const EVENT_TYPES = [
 
 function connectEvents() {
   if (state.events) return;
-  const source = new EventSource('/api/v1/events/stream');
+  const source = new EventSource(apiUrl('/events/stream'));
   state.events = source;
   const deliver = (msg) => {
     let event;
@@ -660,6 +682,7 @@ const ROUTES = [
   [/^\/events$/, eventsPage, 'events'],
   [/^\/account$/, accountPage, 'account'],
   [/^\/system$/, systemPage, 'system'],
+  [/^\/servers$/, serversPage, 'servers'],
   [/^\/docker$/, dockerPage, 'docker'],
   [/^\/assistant$/, assistantPage, 'assistant'],
 ];
@@ -723,13 +746,21 @@ function shell(section) {
       h('a', { href: '#/deployments', 'data-nav': 'deployments' }, 'Deployments'),
       h('a', { href: '#/events', 'data-nav': 'events' }, 'Events'),
       h('a', { href: '#/docker', 'data-nav': 'docker', hidden: true }, 'Docker'),
+      h('a', { href: '#/servers', 'data-nav': 'servers', hidden: true }, 'Servers'),
       h('a', { href: '#/system', 'data-nav': 'system', hidden: true }, 'System'),
       h('a', { href: '#/assistant', 'data-nav': 'assistant', hidden: true }, 'Assistant'),
       h('a', { href: '#/account', 'data-nav': 'account' }, 'Account'));
     const main = h('main', { id: 'main' });
     const banner = h('div', { id: 'update-banner', class: 'update-banner', 'aria-live': 'polite' });
+    const switcher = h('select', { id: 'server-switch', class: 'server-switch', 'aria-label': 'Server', title: 'Server being managed', hidden: true });
+    switcher.addEventListener('change', () => {
+      setServer(switcher.value);
+      location.hash = '#/';
+      location.reload();
+    });
     const bar = h('header', { class: 'topbar' },
       h('a', { class: 'brand', href: '#/' }, h('img', { src: '/assets/favicon.svg', alt: '' }), h('span', {}, 'Aegis')),
+      switcher,
       nav,
       h('div', { class: 'topbar-actions' },
         h('span', { id: 'conn', class: 'pill warn live' }, 'Connecting'),
@@ -742,18 +773,51 @@ function shell(section) {
     state.shell = { root: h('div', {}, bar, banner, main), main };
     replace($('#app'), state.shell.root);
     refreshUpdate();
+    if (can('admin')) loadServers();
+    else if (state.server !== 'local') { setServer('local'); location.reload(); }
     // Shown to the owner once they have turned the assistant on.
     if (can('admin')) api('GET', '/system/assistant').then((r) => showAssistantNav(r.enabled)).catch(() => {});
   }
   for (const a of state.shell.root.querySelectorAll('[data-nav]')) {
     if (a.dataset.nav === 'docker') a.hidden = !state.session?.docker_access;
     if (a.dataset.nav === 'system') a.hidden = !can('admin');
+    if (a.dataset.nav === 'servers') a.hidden = !can('admin');
     if (a.dataset.nav === section) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
   replace(state.shell.main);
   window.scrollTo(0, 0);
   return state.shell.main;
+}
+
+/** Fills the server switcher; hidden until a second server exists. A server that was removed falls back to this one. */
+async function loadServers() {
+  let list;
+  try {
+    list = await api('GET', '/servers');
+  } catch {
+    return;
+  }
+  state.servers = list;
+  const sw = $('#server-switch');
+  if (state.server !== 'local' && !list.some((x) => x.id === state.server)) {
+    setServer('local');
+    location.hash = '#/';
+    location.reload();
+    return;
+  }
+  if (sw) {
+    sw.hidden = list.length < 2;
+    replace(sw, list.map((x) => h('option', { value: x.id, selected: x.id === state.server }, `${x.name}${x.status === 'online' ? '' : ` (${x.status})`}`)));
+    sw.value = state.server;
+  }
+  const remote = list.find((x) => x.id === state.server && !x.local);
+  document.body.classList.toggle('remote-server', !!remote);
+  let tag = $('#server-banner');
+  if (remote && !tag) {
+    tag = h('div', { id: 'server-banner', class: 'server-banner', role: 'status' }, `Managing ${remote.name} (${remote.url}). Everything you do here happens on that server.`);
+    $('#update-banner')?.before(tag);
+  }
 }
 
 function showAssistantNav(on) {
@@ -2803,7 +2867,7 @@ function logViewer(ctx, target, opts = {}) {
     queued = [];
     redraw();
     setStatus('Connecting', 'warn live');
-    source = new EventSource(opts.stream || `/api/v1/processes/${enc(target)}/logs/stream?lines=500`);
+    source = new EventSource(scopeUrl(opts.stream || `/api/v1/processes/${enc(target)}/logs/stream?lines=500`));
     source.addEventListener('open', () => setStatus('Live', 'ok live'));
     source.addEventListener('log', (m) => {
       try {
@@ -4787,7 +4851,7 @@ async function resourcesTab(body, ctx) {
     }, text)));
 
   // Live samples: extend the charts while the "Live" range is shown.
-  const stream = new EventSource(`/api/v1/metrics/stream?project=${enc(project.id)}`);
+  const stream = new EventSource(apiUrl(`/metrics/stream?project=${enc(project.id)}`));
   stream.addEventListener('sample', (m) => {
     let update;
     try {
@@ -5569,7 +5633,8 @@ async function accountPage(main, ctx) {
   const tokenName = h('input', { id: 'token-name', required: true, placeholder: 'ci-deploy', autocomplete: 'off' });
   const tokenScope = h('select', { id: 'token-scope' },
     h('option', { value: 'deploy' }, 'deploy (read and act)'),
-    h('option', { value: 'read' }, 'read (view only)'));
+    h('option', { value: 'read' }, 'read (view only)'),
+    h('option', { value: 'hub' }, 'hub (lets another Aegis manage this server; owner only)'));
   const tokenBtn = h('button', { class: 'btn primary', type: 'submit', 'data-action': 'create-token' }, 'Create token');
   const loadTokens = async () => {
     const tokens = (await api('GET', '/tokens')).filter((t) => !t.revoked);
@@ -5730,7 +5795,7 @@ function monitoringCard(ctx) {
     const dash = h('button', { class: 'btn', type: 'button', 'data-action': 'download-grafana' }, 'Download Grafana dashboard');
     dash.addEventListener('click', async () => {
       const res = await run(dash, async () => {
-        const r = await fetch('/api/v1/system/grafana-dashboard', { credentials: 'same-origin' });
+        const r = await fetch(apiUrl('/system/grafana-dashboard'), { credentials: 'same-origin' });
         if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
         return r.blob();
       });
@@ -6049,6 +6114,82 @@ function usersCard(ctx, me) {
 // ----------------------------------------------------------------------
 // System: updates and storage (admins)
 // ----------------------------------------------------------------------
+
+/** Servers: the ones this hub manages, and adding another. */
+async function serversPage(main, ctx) {
+  if (!can('admin')) {
+    append(main, h('p', {}, 'Only admins manage servers.'));
+    return;
+  }
+  const list = h('div', { 'data-servers': '' }, h('p', { class: 'muted small' }, 'Checking every server…'));
+  const draw = (servers) => {
+    state.servers = servers;
+    replace(list, h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, ['Server', 'Address', 'Status', 'Version', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, servers.map((x) => h('tr', { 'data-server': x.name },
+        h('td', {}, x.name, x.local ? h('span', { class: 'muted small' }, ' (this server)') : null, x.id === state.server ? h('span', { class: 'pill plain ok' }, 'managing') : null),
+        h('td', { class: 'mono small' }, x.url || 'this dashboard'),
+        h('td', {}, pill(x.status, x.status === 'online' ? 'ok' : x.status === 'offline' ? 'warn' : 'bad'), x.error ? h('div', { class: 'muted small' }, x.error) : null),
+        h('td', { class: 'mono small' }, x.version || '–'),
+        h('td', {}, h('div', { class: 'row' },
+          x.id === state.server ? null : h('button', { class: 'btn small', type: 'button', 'data-action': 'use-server', onclick: () => { setServer(x.id); location.hash = '#/'; location.reload(); } }, 'Manage'),
+          x.local ? null : h('button', { class: 'btn small danger', type: 'button', 'data-action': 'remove-server', onclick: () => removeServer(x) }, 'Remove'))))))));
+  };
+  const load = async () => {
+    const servers = await api('GET', '/servers');
+    if (ctx.alive()) {
+      draw(servers);
+      loadServers();
+    }
+  };
+  const removeServer = async (x) => {
+    const ok = await confirmDialog({
+      title: `Remove ${x.name}?`,
+      message: 'It is only removed from this list. Its apps keep running and it stays reachable on its own address.',
+      confirmLabel: 'Remove', danger: true,
+    });
+    if (!ok) return;
+    if (state.server === x.id) setServer('local');
+    const res = await run(null, () => api('DELETE', `/servers/${enc(x.id)}`), `${x.name} removed`);
+    if (res !== undefined) load();
+  };
+
+  const name = h('input', { id: 'server-name', required: true, maxlength: 64, placeholder: 'vps-frankfurt', autocomplete: 'off' });
+  const url = h('input', { id: 'server-url', required: true, class: 'mono', placeholder: 'https://aegis.vps2.example.com', autocomplete: 'off', spellcheck: 'false' });
+  const key = h('input', { id: 'server-key', required: true, type: 'password', class: 'mono', placeholder: 'aegis_…', autocomplete: 'off' });
+  const pin = h('input', { id: 'server-pin', class: 'mono', placeholder: 'optional: SHA-256 fingerprint of its certificate', autocomplete: 'off', spellcheck: 'false' });
+  const add = h('button', { class: 'btn primary', type: 'submit', 'data-action': 'add-server' }, 'Add server');
+  const form = h('form', {
+    class: 'card', 'data-card': 'add-server',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const res = await run(add, () => api('POST', '/servers', {
+        name: name.value.trim(), url: url.value.trim(), key: key.value.trim(), pin: pin.value.trim() || null,
+      }), (r) => `${r.name} added`);
+      if (res) {
+        form.reset();
+        load();
+      }
+    },
+  },
+  cardHeader('Add a server', 'servers'),
+  h('div', { class: 'card-body' },
+    h('p', { class: 'muted small' }, 'Install Aegis on the other VPS first. There, sign in as the owner and create an API token with scope "hub" (Account → API tokens), then paste its address and that key here. The key is stored encrypted and never shown again.'),
+    h('div', { class: 'field' }, h('label', { for: 'server-name' }, 'Name'), name),
+    h('div', { class: 'field' }, h('label', { for: 'server-url' }, 'Address'), url,
+      h('span', { class: 'hint' }, 'http:// only on a private network; use https:// across the internet.')),
+    h('div', { class: 'field' }, h('label', { for: 'server-key' }, 'Hub key'), withEye(key)),
+    h('div', { class: 'field' }, h('label', { for: 'server-pin' }, 'Certificate fingerprint'), pin,
+      h('span', { class: 'hint' }, 'Only for an https server with a self-signed certificate.')),
+    h('div', { class: 'form-actions' }, add)));
+
+  append(main, pageHeader('Servers', 'servers'),
+    h('div', { class: 'grid' },
+      h('section', { class: 'card', 'data-card': 'servers' }, cardHeader('Your servers', 'servers'), h('div', { class: 'card-body' }, list)),
+      form));
+  await load();
+  every(ctx, 15000, () => load().catch(() => {}));
+}
 
 async function systemPage(main, ctx) {
   if (!can('admin')) {

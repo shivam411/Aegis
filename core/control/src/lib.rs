@@ -13,6 +13,7 @@ mod deploy;
 mod docker;
 mod domains;
 mod env;
+mod fleet;
 mod git;
 mod groups;
 mod jobs;

@@ -4054,6 +4054,111 @@
         }
       }
     },
+    "/api/v1/servers": {
+      "get": {
+        "tags": [
+          "servers"
+        ],
+        "operationId": "list_servers",
+        "responses": {
+          "200": {
+            "description": "This server first, then the ones it manages, with their health",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServerDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "servers"
+        ],
+        "operationId": "add_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The server can't be reached or refused the key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/servers/{server}": {
+      "delete": {
+        "tags": [
+          "servers"
+        ],
+        "operationId": "remove_server",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "path",
+            "description": "Server id or name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed from this hub; the server itself is untouched"
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/status": {
       "get": {
         "tags": [
@@ -4256,6 +4361,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/fleet": {
+      "get": {
+        "tags": [
+          "servers"
+        ],
+        "operationId": "node_info",
+        "responses": {
+          "200": {
+            "description": "Used by a hub to check this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeInfoDto"
                 }
               }
             }
@@ -5170,6 +5295,35 @@
               "type": "string"
             },
             "default": []
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddServerRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "url",
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "A hub key: an API token with scope `hub`, created on that server."
+          },
+          "name": {
+            "type": "string"
+          },
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 fingerprint of its certificate, for a self-signed https server."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where the server's Aegis answers, e.g. `https://vps2.example.com`."
           }
         },
         "additionalProperties": false
@@ -7635,6 +7789,22 @@
           }
         }
       },
+      "NodeInfoDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "This server's name."
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
       "PointDto": {
         "type": "object",
         "description": "A chart point: average and peak over the bucket starting at `at`.",
@@ -8809,6 +8979,56 @@
           }
         }
       },
+      "ServerDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "local",
+          "status"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "`local` for the server you are on."
+          },
+          "local": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pinned certificate fingerprint, if any."
+          },
+          "status": {
+            "type": "string",
+            "description": "online, offline or error."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ServerSummaryDto": {
         "type": "object",
         "required": [
@@ -9780,6 +10000,9 @@
   "tags": [
     {
       "name": "auth"
+    },
+    {
+      "name": "servers"
     },
     {
       "name": "users"

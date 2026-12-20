@@ -221,6 +221,9 @@ pub enum TokenScope {
     Read,
     /// Everything except managing tokens and passwords.
     Deploy,
+    /// A hub server: acts on this server for any of the hub's users, with
+    /// the role the hub names. Only the owner can create one.
+    Hub,
 }
 
 impl TokenScope {
@@ -228,6 +231,7 @@ impl TokenScope {
         match self {
             Self::Read => "read",
             Self::Deploy => "deploy",
+            Self::Hub => "hub",
         }
     }
 
@@ -235,9 +239,21 @@ impl TokenScope {
         match value {
             "read" => Some(Self::Read),
             "deploy" => Some(Self::Deploy),
+            "hub" => Some(Self::Hub),
             _ => None,
         }
     }
+}
+
+/// A server managed from this hub.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerRecord {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    /// SHA-256 fingerprint (lowercase hex) the server's certificate must have.
+    pub pin: Option<String>,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone)]
@@ -690,6 +706,80 @@ impl AuthStore {
         .execute(&self.pool)
         .await?;
         Ok(res.rows_affected())
+    }
+
+    /// Another server this hub manages.
+    pub async fn add_server(
+        &self,
+        name: &str,
+        url: &str,
+        pin: Option<&str>,
+    ) -> Result<ServerRecord, anyhow::Error> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 64 || name.chars().any(|c| c.is_control() || c == '/') {
+            anyhow::bail!("A server name is 1-64 characters without slashes");
+        }
+        let record = ServerRecord {
+            id: aegis_types::EventId::new().to_string(),
+            name: name.to_string(),
+            url: url.trim().trim_end_matches('/').to_string(),
+            pin: pin
+                .map(|p| p.trim().to_ascii_lowercase())
+                .filter(|p| !p.is_empty()),
+            created_at: now_rfc3339(),
+        };
+        let res = sqlx::query(
+            "INSERT INTO servers (id, name, url, pin, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&record.id)
+        .bind(&record.name)
+        .bind(&record.url)
+        .bind(&record.pin)
+        .bind(&record.created_at)
+        .execute(&self.pool)
+        .await;
+        match res {
+            Ok(_) => Ok(record),
+            Err(e) if e.to_string().contains("UNIQUE") => {
+                anyhow::bail!("A server named '{}' already exists", record.name)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub async fn list_servers(&self) -> Result<Vec<ServerRecord>, anyhow::Error> {
+        let rows = sqlx::query("SELECT id, name, url, pin, created_at FROM servers ORDER BY name")
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(ServerRecord {
+                    id: row.try_get("id")?,
+                    name: row.try_get("name")?,
+                    url: row.try_get("url")?,
+                    pin: row.try_get("pin")?,
+                    created_at: row.try_get("created_at")?,
+                })
+            })
+            .collect()
+    }
+
+    /// By id or name.
+    pub async fn get_server(&self, key: &str) -> Result<Option<ServerRecord>, anyhow::Error> {
+        Ok(self
+            .list_servers()
+            .await?
+            .into_iter()
+            .find(|s| s.id == key || s.name == key))
+    }
+
+    /// Returns false if there is no such server.
+    pub async fn remove_server(&self, id: &str) -> Result<bool, anyhow::Error> {
+        let res = sqlx::query("DELETE FROM servers WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
     }
 
     pub async fn create_token(

@@ -872,3 +872,8 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .order-row [data-order-n] { min-width: 1.5rem; }
 
 .narrow { max-width: 11rem; }
+
+/* Server switcher and the banner shown while managing another server. */
+.server-switch { max-width: 14rem; margin: 0 .5rem; }
+.server-banner { padding: .4rem 1rem; text-align: center; font-size: .85rem; font-weight: 600;
+  background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #5c4400); border-bottom: 1px solid var(--warn-border, #e6c35c); }

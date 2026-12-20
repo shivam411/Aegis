@@ -31,6 +31,7 @@ Sign in as `admin`. The first password is in `<data_dir>/initial-admin-password`
 | [Events](events.md) | The audit log for the whole server. |
 | [Assistant](assistant.md) | Optional chat with Claude Code about your apps (owner only, off by default). |
 | [Account](account.md) | Password, theme, and for admins: users, API tokens, backups. |
+| [Servers](servers.md) | Manage several VPS servers from one dashboard (admins). |
 | [System](system.md) | Updates and storage cleanup (admins). |
 | [Docker](docker.md) | Server containers and their logs; owner only unless shared. |
 | [Monitoring](monitoring.md) | Optional Prometheus metrics and a Grafana dashboard (Account, admins). |

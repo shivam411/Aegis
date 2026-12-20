@@ -440,6 +440,18 @@ export const HELP = {
     roles: 'Admins.',
     docs: 'system.md#storage',
   },
+  servers: {
+    title: 'Servers',
+    summary: 'Manage several VPS servers from this one dashboard. Each runs its own Aegis; this one (the hub) holds the list and your accounts and passes your actions on, using a hub key.',
+    controls: [
+      ['Server menu (top bar)', 'Appears with the second server. Choosing one makes every page show and change that server.'],
+      ['Add a server', 'Needs its address and a hub key: an API token with scope "hub", created by the owner on that server.'],
+      ['Manage', 'Switch to that server. A yellow bar reminds you while you are on another server.'],
+      ['Remove', 'Forgets the server here; its apps are not touched.'],
+    ],
+    roles: 'Admins. Only the owner adds or removes servers.',
+    docs: 'servers.md',
+  },
   'system.delete': {
     title: 'Delete server',
     summary: 'Removes every app and group from this server so it starts empty. You see what will be lost first and must type "delete server". Not possible while a deployment is running.',

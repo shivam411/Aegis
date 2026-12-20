@@ -32,6 +32,10 @@ async-trait = { workspace = true }
 aegis-engine = { path = "../../runtime/engine" }
 aegis-ssh = { path = "../ssh" }
 tokio-util = { version = "0.7", features = ["io"] }
+hyper = { version = "1", features = ["client", "http1"] }
+http-body-util = "0.1"
+webpki-roots = "0.26"
+sha2 = "0.10"
 
 [dev-dependencies]
 aegis-resources = { path = "../../runtime/resources" }

@@ -80,3 +80,21 @@ test('delete server lists what is lost and needs the phrase typed', async ({ pag
   await dlg.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
 });
+
+test('servers page lists this server and refuses an address nobody answers', async ({ page }) => {
+  await login(page);
+  await page.getByRole('link', { name: 'Servers' }).click();
+  await expect(page.getByRole('heading', { name: 'Servers' })).toBeVisible();
+  const row = page.locator('tr[data-server]').first();
+  await expect(row).toContainText('this server');
+  await expect(row).toContainText('online');
+  // With only this server there is nothing to switch between.
+  await expect(page.locator('#server-switch')).toBeHidden();
+
+  await page.locator('#server-name').fill('ghost');
+  await page.locator('#server-url').fill('http://127.0.0.1:9');
+  await page.locator('#server-key').fill('aegis_not-a-real-key');
+  await page.locator('[data-action="add-server"]').click();
+  await expect(page.locator('.toast', { hasText: /Can't reach the server|didn't answer/ })).toBeVisible();
+  await expect(page.locator('tr[data-server]')).toHaveCount(1);
+});

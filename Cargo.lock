@@ -547,6 +547,7 @@ dependencies = [
  "rustls-pemfile",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tempfile",
  "tokio",
@@ -556,6 +557,7 @@ dependencies = [
  "tower 0.4.13",
  "tracing",
  "utoipa",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
