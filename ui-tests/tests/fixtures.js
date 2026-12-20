@@ -46,7 +46,7 @@ async function login(page, password = env().password, { username = 'admin', tour
   if (!tour) await skipTour(page, username);
   await page.goto('/');
   await page.getByLabel('Username').fill(username);
-  await page.getByLabel('Password').fill(password);
+  await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await base.expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
 }

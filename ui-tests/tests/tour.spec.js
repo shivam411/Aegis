@@ -165,7 +165,7 @@ test('viewers get a tour without admin or deployer steps', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 
   await page.getByLabel('Username').fill('tour-viewer');
-  await page.getByLabel('Password').fill(password);
+  await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(card(page)).toContainText('Welcome to Aegis');
   const seen = await walkTour(page);
