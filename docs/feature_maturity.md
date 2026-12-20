@@ -30,6 +30,9 @@ Every capability in Aegis is in one of four maturity tiers. A feature moves up a
 | **Release switcher, retention and manual rollback** | 🟡 Validated | [`deployment/release/src/switcher.rs`](../deployment/release/src/switcher.rs) tests, `lifecycle.rs`, `e2e-smoke.sh` |
 | **Process supervisor** (process groups, SIGTERM → SIGKILL, backoff, crash-loop detection, rotating logs) | 🟡 Validated | Unit tests in [`runtime/process`](../runtime/process/src/lib.rs), `e2e-smoke.sh` |
 | **Daemon restart recovery** (apps restarted, stopped apps stay stopped) | 🟡 Validated | `lifecycle.rs`, `e2e-smoke.sh` |
+| **Several servers in one dashboard** (hub keys, proxy, per-server grants, all-servers overview) | 🟡 Validated | [`core/web/tests/fleet.rs`](../core/web/tests/fleet.rs), Playwright `zsystem.spec.js` |
+| **Static sites** (upload, `static-serve`, releases) | 🟡 Validated | [`core/web/tests/sites.rs`](../core/web/tests/sites.rs), unit tests in `core/control/src/sites.rs` and `core/web/src/static_site.rs`, Playwright `zsites.spec.js` |
+| **Sign-in rules** (IP allow list, address limit, devices) | 🟡 Validated | `sign_in_rules_limit_addresses_and_allow_lists` in [`core/auth`](../core/auth/src/lib.rs), Playwright `zsites.spec.js` |
 | **Runtime detection** | 🟡 Validated (detection only) | [`runtime/engine/src/detector_pipeline.rs`](../runtime/engine/src/detector_pipeline.rs) tests. Only Node.js apps are actually deployed in CI. |
 | **Scheduled daily deploys** | 🟡 Validated (unit) | [`core/scheduler`](../core/scheduler/src/lib.rs) tests; schedule API in [`core/web/tests/api.rs`](../core/web/tests/api.rs) |
 | **Configuration loading and unsafe-config refusal** | 🟡 Validated | [`core/config`](../core/config/src/lib.rs) tests, `e2e-smoke.sh` |

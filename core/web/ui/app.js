@@ -202,7 +202,12 @@ function openOnServer(id, path) {
 
 async function api(method, path, body) {
   const opts = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
-  if (method !== 'GET') {
+  if (method !== 'GET' && body instanceof Blob) {
+    // A file upload (a static site): sent as it is.
+    opts.headers['Content-Type'] = 'application/octet-stream';
+    opts.body = body;
+    if (state.csrf) opts.headers['X-CSRF-Token'] = state.csrf;
+  } else if (method !== 'GET') {
     // Every state-changing request must be JSON (see the server's request guard).
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body ?? {});
@@ -225,7 +230,10 @@ async function api(method, path, body) {
   }
   if (!res.ok) {
     const message = data?.error?.message || `${res.status} ${res.statusText}`;
-    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/password') signedOut();
+    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/password') {
+      if (data?.error?.code === 'session_replaced') state.signOutNotice = message;
+      signedOut();
+    }
     throw new ApiError(res.status, data?.error?.code, message);
   }
   return data;
@@ -684,6 +692,7 @@ state.eventListeners.add((e) => {
 const ROUTES = [
   [/^\/?$/, overviewPage, 'overview'],
   [/^\/apps\/new$/, wizardPage, 'overview'],
+  [/^\/sites\/new$/, newSitePage, 'overview'],
   [/^\/apps\/([^/]+)(?:\/([a-z]+))?$/, appPage, 'overview'],
   [/^\/groups\/new$/, newGroupPage, 'overview'],
   [/^\/groups\/([^/]+)$/, groupPage, 'overview'],
@@ -749,6 +758,8 @@ async function render() {
   }
 }
 
+const DOCS_SITE = 'https://shivam411.github.io/Aegis/';
+
 function shell(section) {
   if (!state.shell) {
     const nav = h('nav', { class: 'nav', 'aria-label': 'Main' },
@@ -759,7 +770,9 @@ function shell(section) {
       h('a', { href: '#/servers', 'data-nav': 'servers', hidden: true }, 'Servers'),
       h('a', { href: '#/system', 'data-nav': 'system', hidden: true }, 'System'),
       h('a', { href: '#/assistant', 'data-nav': 'assistant', hidden: true }, 'Assistant'),
-      h('a', { href: '#/account', 'data-nav': 'account' }, 'Account'));
+      h('a', { href: '#/account', 'data-nav': 'account' }, 'Account'),
+      // The documentation site, in a new tab.
+      h('a', { class: 'nav-docs', href: DOCS_SITE, target: '_blank', rel: 'noopener noreferrer', 'data-nav': 'docs' }, 'Docs ↗'));
     const main = h('main', { id: 'main' });
     const banner = h('div', { id: 'update-banner', class: 'update-banner', 'aria-live': 'polite' });
     const switcher = h('select', { id: 'server-switch', class: 'server-switch', 'aria-label': 'Server', title: 'Server being managed', hidden: true });
@@ -1264,6 +1277,10 @@ function loginPage() {
   endTour(false);
   state.shell = null;
   const error = h('div');
+  if (state.signOutNotice) {
+    append(error, h('div', { class: 'alert warn', role: 'status', 'data-session-replaced': '' }, state.signOutNotice));
+    state.signOutNotice = null;
+  }
   const username = h('input', { id: 'username', name: 'username', autocomplete: 'username', required: true, value: 'admin' });
   const password = h('input', { id: 'password', name: 'password', type: 'password', autocomplete: 'current-password', required: true, autofocus: true });
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Sign in');
@@ -1359,6 +1376,7 @@ async function overviewPage(main, ctx) {
     pageHeader('Overview', 'overview',
       h('button', { class: 'btn', type: 'button', 'data-action': 'unlock-app', onclick: () => unlockAppDialog(() => loadApps().catch(() => {})) }, 'Unlock hidden app'),
       can('admin') ? h('a', { class: 'btn', href: '#/groups/new', 'data-action': 'new-group' }, '+ New group') : null,
+      can('admin') ? h('a', { class: 'btn', href: '#/sites/new', 'data-action': 'new-site' }, '+ Static site') : null,
       h('a', { class: 'btn primary', href: '#/apps/new', 'data-requires': 'admin', 'data-tour': 'new-app' }, '+ New app')),
     h('div', { class: 'section-head' }, h('h2', {}, 'Server'), helpButton('overview.host')),
     hostEl,
@@ -2286,6 +2304,29 @@ async function appPage(main, ctx, name, tab = 'deploy') {
 
 // --- Deploy tab --------------------------------------------------------
 
+/** A static site's way to deploy: upload the next version of its files. */
+function siteUploadCard(project, onDeploy) {
+  const file = h('input', { id: 'site-new-version', type: 'file', required: true, accept: '.html,.htm,.zip,.tar.gz,.tgz', 'aria-label': 'New version of the site' });
+  const btn = h('button', { class: 'btn primary', type: 'submit', 'data-action': 'upload-site' }, 'Upload and deploy');
+  return h('form', {
+    class: 'card',
+    'data-card': 'site-upload',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const f = file.files[0];
+      if (!f) return;
+      const res = await run(btn, () => api('PUT', `/sites/${enc(project.name)}?${new URLSearchParams({ filename: f.name })}`, f), 'Uploaded; deploying');
+      if (res) onDeploy(res.deployment_id);
+    },
+  },
+  cardHeader('Upload a new version', 'sites.upload'),
+  h('div', { class: 'card-body' },
+    h('p', { class: 'muted small' }, 'This is a static site: Aegis serves the files you upload. A new upload replaces the live files once it is healthy; the Releases tab can roll back.'),
+    h('div', { class: 'field' }, h('label', { for: 'site-new-version' }, 'Site files'), file,
+      h('span', { class: 'hint' }, 'One .html page, or a .zip or .tar.gz of the whole site with index.html at the top. Up to 50 MB.')),
+    h('div', { class: 'form-actions' }, btn)));
+}
+
 async function deployTab(body, ctx) {
   const project = ctx.project();
   const pipelineEl = h('div');
@@ -2324,7 +2365,9 @@ async function deployTab(body, ctx) {
     gitSource ? null : h('p', { class: 'muted small' }, `Copies the code in ${project.source_dir || 'the source directory'}.`),
     h('div', { class: 'form-actions' }, submit)));
 
-  append(body, h('div', { class: 'grid' }, form, updatesCard(ctx), instancesCard(ctx), pipelineEl));
+  const isSite = /static-serve/.test(project.settings?.start_command || '');
+  const upload = isSite ? siteUploadCard(project, (id) => showDeployment(id)) : null;
+  append(body, h('div', { class: 'grid' }, upload, isSite ? null : form, isSite ? null : updatesCard(ctx), instancesCard(ctx), pipelineEl));
 
   let current = null;
   const showDeployment = (id) => {
@@ -5472,9 +5515,61 @@ async function deploymentPage(main, ctx, id) {
 // New app wizard
 // ----------------------------------------------------------------------
 
+/** Which server a new app or site goes on. Shown only when there are several. */
+function serverPicker() {
+  const real = state.servers.filter((x) => x.status === 'online');
+  if (real.length < 2) return null;
+  const current = state.server === 'all' ? (state.servers.find((x) => x.local)?.id ?? 'local') : state.server;
+  const sel = h('select', { id: 'target-server', 'aria-label': 'Server for this app' },
+    real.map((x) => h('option', { value: x.id, selected: x.id === current }, x.name)));
+  sel.value = current;
+  sel.addEventListener('change', () => {
+    setServer(sel.value);
+    location.reload();
+  });
+  return h('div', { class: 'field', 'data-target-server': '' }, h('label', { for: 'target-server' }, 'Server'), sel,
+    h('span', { class: 'hint' }, 'The app is created and deployed on this server.'));
+}
+
+/** Upload an HTML page or a zip of a site, and the domain to serve it on. */
+async function newSitePage(main, ctx) {
+  if (state.server === 'all') {
+    setServer(state.servers.find((x) => x.local)?.id ?? 'local');
+  }
+  const name = h('input', { id: 'site-name', required: true, autocomplete: 'off', placeholder: 'landing-page' });
+  const domain = h('input', { id: 'site-domain', class: 'mono', autocomplete: 'off', placeholder: 'www.example.com' });
+  const file = h('input', { id: 'site-file', type: 'file', required: true, accept: '.html,.htm,.zip,.tar.gz,.tgz' });
+  const error = h('div');
+  const btn = h('button', { class: 'btn primary', type: 'submit', 'data-action': 'create-site' }, 'Upload and deploy');
+  const form = h('form', {
+    class: 'card',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      replace(error);
+      const f = file.files[0];
+      if (!f) return;
+      const qs = new URLSearchParams({ name: name.value.trim(), filename: f.name });
+      if (domain.value.trim()) qs.set('domain', domain.value.trim());
+      const res = await run(btn, () => api('POST', `/sites?${qs}`, f), 'Site uploaded; deploying');
+      if (res) go(`/apps/${enc(res.project.name)}`);
+    },
+  },
+  cardHeader('Static site', 'sites.new'),
+  h('div', { class: 'card-body' },
+    error,
+    serverPicker(),
+    h('div', { class: 'field' }, h('label', { for: 'site-name' }, 'Site name'), name),
+    h('div', { class: 'field' }, h('label', { for: 'site-domain' }, 'Domain (optional)'), domain,
+      h('span', { class: 'hint' }, 'Point its DNS at this server. HTTPS is set up automatically once the domain resolves; you can add or change domains later on the app.')),
+    h('div', { class: 'field' }, h('label', { for: 'site-file' }, 'Site files'), file,
+      h('span', { class: 'hint' }, 'One .html page, or a .zip or .tar.gz of the whole site with index.html at the top. Up to 50 MB.')),
+    h('div', { class: 'form-actions' }, btn)));
+  append(main, h('a', { class: 'small', href: '#/' }, '← All apps'), pageHeader('New static site', 'sites'), form);
+}
+
 async function wizardPage(main, ctx) {
   const body = h('div');
-  append(main, h('a', { class: 'small', href: '#/' }, '← All apps'), pageHeader('New app', 'wizard'), body);
+  append(main, h('a', { class: 'small', href: '#/' }, '← All apps'), pageHeader('New app', 'wizard'), serverPicker(), body);
 
   // Step 1: where the code comes from.
   const kindGit = h('input', { type: 'radio', name: 'kind', value: 'git', checked: true });
@@ -5859,7 +5954,8 @@ async function accountPage(main, ctx) {
       admin ? backupCard : null,
       admin ? monitoringCard(ctx) : null,
       admin ? assistantCard(ctx) : null,
-      h('div', { class: 'grid two' }, pwForm, prefs)));
+      h('div', { class: 'grid two' }, pwForm, prefs),
+      devicesCard(ctx)));
   if (admin) await Promise.all([loadTokens(), loadBackups()]);
 }
 
@@ -6131,6 +6227,78 @@ async function serverAccessDialog(u) {
   return done !== undefined;
 }
 
+/** Where a user may sign in from, and how many addresses at once. */
+async function signInRulesDialog(u) {
+  let rules;
+  try {
+    rules = await api('GET', `/users/${enc(u.username)}/access`);
+  } catch (err) {
+    toast(err.message, 'bad');
+    return false;
+  }
+  let body = null;
+  const ips = h('textarea', { id: 'allowed-ips', rows: 4, spellcheck: false, placeholder: '203.0.113.7\n10.0.0.0/8', 'aria-describedby': 'allowed-ips-help' }, rules.allowed_ips.join('\n'));
+  const limitOn = h('input', { type: 'checkbox', id: 'limit-on', checked: rules.max_ips !== null });
+  const limit = h('input', { type: 'number', id: 'max-ips', min: 1, max: 99, value: rules.max_ips ?? 1, 'aria-label': 'Number of addresses signed in at once' });
+  limit.disabled = !limitOn.checked;
+  limitOn.addEventListener('change', () => { limit.disabled = !limitOn.checked; });
+  const result = await modal(() => h('form', {
+    method: 'dialog',
+    onsubmit: () => {
+      body = {
+        allowed_ips: ips.value.split(/[\s,]+/).filter(Boolean),
+        max_ips: limitOn.checked ? Number(limit.value) : null,
+      };
+    },
+  },
+  h('div', { class: 'dialog-body' },
+    h('h2', {}, `Sign-in rules for ${u.username}`),
+    h('div', { class: 'field' },
+      h('label', { for: 'allowed-ips' }, 'Allowed IP addresses'),
+      ips,
+      h('p', { id: 'allowed-ips-help', class: 'muted small' }, 'One address or range (CIDR) per line. Leave empty to allow any address. When set, this user can sign in, and keep using a session, only from these.')),
+    h('div', { class: 'field' },
+      h('label', { class: 'small' }, limitOn, ' Limit how many different IP addresses can be signed in at once'),
+      limit,
+      h('p', { class: 'muted small' }, 'A new sign-in from another address signs out the sessions of the addresses used longest ago. Several tabs or devices on one address count as one.'))),
+  h('div', { class: 'form-actions' },
+    h('button', { class: 'btn', value: 'cancel', type: 'submit', formnovalidate: true }, 'Cancel'),
+    h('button', { class: 'btn primary', value: 'ok', type: 'submit', 'data-confirm': '' }, 'Save'))));
+  if (result !== 'ok' || !body) return false;
+  const done = await run(null, () => api('PUT', `/users/${enc(u.username)}/access`, body), `${u.username}: sign-in rules saved`);
+  return done !== undefined;
+}
+
+/** The signed-in user's open sessions, with a way to end them. */
+function devicesCard(ctx) {
+  const list = h('div', { 'data-devices': '' });
+  const load = async () => {
+    const devices = await api('GET', '/auth/sessions');
+    if (!ctx.alive()) return;
+    replace(list, devices.length ? h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, ['Address', 'Browser', 'Signed in', 'Last active', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, devices.map((d) => h('tr', { 'data-device': d.ip },
+        h('td', { class: 'mono' }, d.ip || 'unknown', d.current ? [' ', pill('This device', 'info')] : null),
+        h('td', { class: 'small', title: d.user_agent }, (d.user_agent || '').replace(/\s*\(.*?\)\s*/g, ' ').trim().slice(0, 48) || '–'),
+        h('td', {}, timeEl(new Date(d.created_at * 1000).toISOString())),
+        h('td', {}, timeEl(new Date(d.last_seen * 1000).toISOString())),
+        h('td', { class: 'actions' }, d.current ? null : h('button', { class: 'btn small', type: 'button', 'data-action': 'end-session', onclick: async (e) => {
+          const done = await run(e.currentTarget, () => api('DELETE', `/auth/sessions/${enc(d.id)}`), 'Signed out');
+          if (done !== undefined) load().catch(() => {});
+        } }, 'Sign out')))))) : h('p', { class: 'muted small' }, 'No sessions.'));
+  };
+  load().catch(() => {});
+  const others = h('button', { class: 'btn', type: 'button', 'data-action': 'end-others', onclick: async (e) => {
+    const ok = await confirmDialog({ title: 'Sign out everywhere else?', message: 'Every other browser and device signed in as you is signed out. This one stays.', confirmLabel: 'Sign out others' });
+    if (!ok) return;
+    const done = await run(e.currentTarget, () => api('DELETE', '/auth/sessions/others'), 'Other sessions signed out');
+    if (done !== undefined) load().catch(() => {});
+  } }, 'Sign out all others');
+  return h('section', { class: 'card', 'data-card': 'devices' },
+    cardHeader('Signed-in devices', 'account.devices'),
+    h('div', { class: 'card-body' }, list, h('div', { class: 'form-actions' }, others)));
+}
+
 /** Admins: create users, change roles, reset passwords, delete users. */
 function usersCard(ctx, me) {
   const tbody = h('tbody');
@@ -6202,6 +6370,7 @@ function usersCard(ctx, me) {
       const serversBtn = state.servers.some((x) => !x.local) && u.role !== 'admin'
         ? h('button', { class: 'btn small', type: 'button', 'data-action': 'user-servers', onclick: () => serverAccessDialog(u) }, 'Servers')
         : null;
+      const rulesBtn = h('button', { class: 'btn small', type: 'button', 'data-action': 'user-rules', onclick: () => signInRulesDialog(u) }, 'Sign-in rules');
       const dockerBox = h('input', { type: 'checkbox', checked: u.docker_access, disabled: u.owner, 'aria-label': `${u.username} can see Docker`, 'data-docker-access': u.username, title: u.owner ? 'The owner always has Docker access' : 'Can see Docker containers and their logs' });
       dockerBox.addEventListener('change', async () => {
         const done = await run(dockerBox, () => api('PUT', `/users/${enc(u.username)}`, { docker_access: dockerBox.checked }),
@@ -6214,7 +6383,7 @@ function usersCard(ctx, me) {
         h('td', { 'data-label': 'Apps', title: u.all_apps ? '' : u.apps.join(', ') }, appsBtn, serversBtn ? ' ' : null, serversBtn),
         h('td', { 'data-label': 'Docker' }, dockerBox),
         h('td', { 'data-label': 'Created' }, timeEl(u.created_at)),
-        h('td', { class: 'actions' }, resetBtn, ' ', deleteBtn));
+        h('td', { class: 'actions' }, rulesBtn, ' ', resetBtn, ' ', deleteBtn));
     }));
   };
 

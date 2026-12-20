@@ -524,6 +524,33 @@ export const HELP = {
     roles: 'Everyone.',
     docs: 'account.md#password',
   },
+  'sites.new': {
+    title: 'Static site',
+    summary: 'Serve plain HTML, CSS and images on a domain without writing a server. Upload one page or an archive of the whole site.',
+    controls: [
+      ['Site files', 'An .html page, or a .zip or .tar.gz with index.html at the top (one wrapping folder is fine).'],
+      ['Domain', 'Optional. Point its DNS at this server and HTTPS is set up automatically.'],
+    ],
+    roles: 'Admins create sites; deployers can upload new versions.',
+    docs: 'static-sites.md',
+  },
+  'sites.upload': {
+    title: 'Upload a new version',
+    summary: 'Replaces the site with the files you upload. The new version goes live once it answers a health check, and the old one stays available under Releases.',
+    controls: [],
+    roles: 'Deployers and admins. API tokens with deploy access can use PUT /api/v1/sites/<site> from CI.',
+    docs: 'static-sites.md',
+  },
+  'account.devices': {
+    title: 'Signed-in devices',
+    summary: 'Every browser or device signed in as you, by IP address. End one you do not recognise, or all the others at once.',
+    controls: [
+      ['Sign out', 'Ends that session; it is asked to sign in again.'],
+      ['Sign out all others', 'Keeps only this device signed in.'],
+    ],
+    roles: 'Everyone. An admin can also limit how many addresses may be signed in at once, and which addresses may sign in, per user (Users → Sign-in rules).',
+    docs: 'account.md#signed-in-devices',
+  },
   'account.appearance': {
     title: 'Appearance & shortcuts',
     summary: 'Theme (light, dark or system; remembered in this browser), keyboard shortcuts and the tour.',

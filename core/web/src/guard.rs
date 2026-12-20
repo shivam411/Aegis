@@ -62,6 +62,16 @@ fn forbidden(message: &str) -> Response {
     ApiError::forbidden(message).into_response()
 }
 
+/// `/api/v1/sites[/..]`, also as reached through a hub: `/api/v1/servers/<id>/sites[/..]`.
+fn is_site_upload(path: &str) -> bool {
+    let rest = path.strip_prefix("/api/v1/").unwrap_or("");
+    let rest = match rest.strip_prefix("servers/") {
+        Some(after) => after.split_once('/').map_or("", |(_, tail)| tail),
+        None => rest,
+    };
+    rest == "sites" || rest.starts_with("sites/")
+}
+
 pub async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let headers = req.headers();
     // HTTP/2 carries the host as the :authority pseudo-header (in the URI),
@@ -104,9 +114,12 @@ pub async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Resp
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|ct| {
-                ct.split(';')
-                    .next()
-                    .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+                let media = ct.split(';').next().unwrap_or("").trim();
+                // Site uploads are raw files. octet-stream is not one a form or a
+                // simple cross-site request can send, so the CSRF defence holds.
+                media.eq_ignore_ascii_case("application/json")
+                    || (media.eq_ignore_ascii_case("application/octet-stream")
+                        && is_site_upload(req.uri().path()))
             });
         if !json {
             return ApiError::new(

@@ -877,3 +877,27 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .server-switch { max-width: 14rem; margin: 0 .5rem; }
 .server-banner { padding: .4rem 1rem; text-align: center; font-size: .85rem; font-weight: 600;
   background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #5c4400); border-bottom: 1px solid var(--warn-border, #e6c35c); }
+
+/* ------------------------------------------------------------------ */
+/* Wide screens: the main menu is a left sidebar                       */
+/* ------------------------------------------------------------------ */
+
+.nav-docs { margin-left: auto; }
+
+@media (min-width: 1000px) {
+  .topbar .nav {
+    position: fixed; left: 0; top: 56px; bottom: 0; width: 208px;
+    flex: none; flex-direction: column; gap: 2px; overflow-y: auto;
+    padding: 12px 10px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    z-index: 9;
+  }
+  .topbar .nav a { border-radius: var(--radius-sm); padding: 8px 12px; }
+  .topbar .nav .nav-docs { margin-left: 0; margin-top: auto; border-top: 1px solid var(--border); border-radius: 0; padding-top: 12px; }
+  .topbar { padding-right: 20px; }
+  .topbar .server-switch { margin-left: auto; }
+  main, #update-banner, .server-banner { margin-left: 208px; }
+  main { max-width: none; margin-right: 0; padding-left: 28px; padding-right: 28px; }
+  main > * { max-width: 1200px; }
+}

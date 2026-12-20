@@ -4229,6 +4229,175 @@
         }
       }
     },
+    "/api/v1/sites": {
+      "post": {
+        "tags": [
+          "sites"
+        ],
+        "operationId": "create_site",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "The site's name (new sites).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "description": "The domain to serve it on (new sites), such as `www.example.com`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "description": "The file's name, such as `site.zip`, `site.tar.gz` or `index.html`; its ending says\nwhat the body is.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The file itself: an .html page, or a .zip or .tar.gz of the whole site (index.html at the top)",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created and deploying",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sites/{project}": {
+      "put": {
+        "tags": [
+          "sites"
+        ],
+        "operationId": "update_site",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "description": "The site (project id or name)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "The site's name (new sites).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "description": "The domain to serve it on (new sites), such as `www.example.com`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "description": "The file's name, such as `site.zip`, `site.tar.gz` or `index.html`; its ending says\nwhat the body is.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The new version of the site",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deploying the new version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/status": {
       "get": {
         "tags": [
@@ -9563,6 +9732,21 @@
         },
         "additionalProperties": false
       },
+      "SiteResponse": {
+        "type": "object",
+        "required": [
+          "project",
+          "deployment_id"
+        ],
+        "properties": {
+          "deployment_id": {
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectDto"
+          }
+        }
+      },
       "StandbyDto": {
         "type": "object",
         "description": "The previous release, kept running after a BlueGreen switch so a\nrollback to it is instant.",
@@ -10365,6 +10549,9 @@
     },
     {
       "name": "servers"
+    },
+    {
+      "name": "sites"
     },
     {
       "name": "users"

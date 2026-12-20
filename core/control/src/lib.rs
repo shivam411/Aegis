@@ -25,6 +25,7 @@ mod rollout;
 pub mod scan;
 mod secrets;
 mod server;
+mod sites;
 mod sources;
 mod storage;
 mod updates;
@@ -61,6 +62,7 @@ pub use resources::{MetricsUpdate, ResourceOverview, HOST_SERIES};
 pub use rollout::{InstanceView, StandbyView};
 pub use scan::{ImportApp, ImportedApp, ScanCandidate, ScanResult};
 pub use server::{DeletedServer, ServerSummary};
+pub use sites::{is_static_site, SiteUpload, MAX_UPLOAD_BYTES, SITE_DIR};
 pub use sources::{AccessCheck, DeployKeyInfo};
 pub use storage::{
     AppStorage, CleanupResult, StorageCategory, StorageReport, CLEANUP_TARGETS, DEFAULT_LOG_DAYS,

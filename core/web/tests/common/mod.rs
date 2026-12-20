@@ -25,6 +25,13 @@ pub struct Api {
     _data: TempDir,
 }
 
+impl Api {
+    /// The daemon's data directory.
+    pub fn data_dir(&self) -> &std::path::Path {
+        self._data.path()
+    }
+}
+
 pub const ADMIN_PASSWORD: &str = "test-admin-password";
 
 pub async fn api() -> Api {

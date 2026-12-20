@@ -207,6 +207,8 @@ fn user_only(path: &str) -> bool {
         || path.starts_with("/api/v1/system/server")
         // Managing other servers and reaching them through this one.
         || path.starts_with("/api/v1/servers")
+        // New sites map a domain (not for tokens); updating one is allowed.
+        || path == "/api/v1/sites"
         // Disk use and cleanup; the server's Docker containers.
         || path.starts_with("/api/v1/system/storage")
         || path.starts_with("/api/v1/docker/")
@@ -289,6 +291,8 @@ pub(crate) fn required_role(method: &Method, path: &str) -> Role {
         // but what this session sees.
         ["projects", _, "unlock" | "lock"] => Role::Viewer,
         ["projects", _, "deploy" | "rollback" | "verify"] => Role::Deployer,
+        // Uploading a new version of a site is a deploy; creating one (with a domain) is not.
+        ["sites", _] => Role::Deployer,
         ["projects", _, "jobs", _, "run"] => Role::Deployer,
         ["groups", _, "deploy" | "rollback"] => Role::Deployer,
         // "Check now" for new commits: reads the git server, changes nothing.

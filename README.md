@@ -33,6 +33,9 @@ curl -fsSL https://raw.githubusercontent.com/shivam411/Aegis/main/install.sh | b
 | 🧪 **Jobs & Live URL Check** | Cron and on-demand commands in the live release; after a deploy Aegis requests your URL and rolls back (keeping the HTTP status) if it isn't up. |
 | 📈 **Prometheus & Grafana (opt-in)** | Switch on `/metrics` from the dashboard and import the ready-made Grafana dashboard. |
 | 👥 **Users, Roles & App Access** | Viewer, deployer and admin accounts; limit an account to a list of apps (or all), and hide sensitive apps behind a password. |
+| 🖧 **Many servers, one dashboard** | Add other VPS servers with a hub key, switch between them or see all in one overview, and give each user a role and a list of apps per server. See [servers](docs/servers.md). |
+| 📄 **Static sites** | Upload an HTML page or a zip and a domain; Aegis serves it with HTTPS, releases and rollback. See [static sites](docs/static-sites.md). |
+| 🛡️ **Sign-in rules** | Optional per-user IP allow list and a limit on how many IP addresses may be signed in at once, plus a list of your signed-in devices. |
 | 🔌 **Notifications & Webhooks** | Slack alerts for failed deploys, crashes and resource pressure; signed GitHub push webhooks trigger deploys. |
 
 ---
