@@ -108,6 +108,9 @@ const USAGE: &str = "Usage:
   aegis-daemon admin reset-password [--user NAME] [--stdin]
                                          Set a new password (random, or read from stdin) for
                                          NAME (default: admin) and sign out their sessions
+  aegis-daemon admin clear-access --user NAME
+                                         Remove a user's IP allow list and sign-in limit
+                                         (for when they locked themselves out)
   aegis-daemon admin create-user --name NAME [--role viewer|deployer|admin] [--stdin]
                                          Create a user (default role: viewer) with a random
                                          password, or one read from stdin
@@ -499,6 +502,22 @@ async fn admin(config: &Config, args: &[&str]) -> Result<(), anyhow::Error> {
                 println!("New password for '{}': {}", user, password);
                 println!("Their sessions were signed out.");
             }
+            Ok(())
+        }
+        ["clear-access", "--user", name] => {
+            if !auth.clear_user_rules(name).await? {
+                anyhow::bail!("No user named '{}'", name);
+            }
+            store
+                .append_event(
+                    "UserAccessRulesCleared",
+                    serde_json::json!({"username": name, "actor": "local-admin"}),
+                )
+                .await?;
+            println!(
+                "'{}' can sign in from any address again, with no session limit.",
+                name
+            );
             Ok(())
         }
         ["create-user", flags @ ..] => {

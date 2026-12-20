@@ -53,6 +53,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "rand",
+ "serde_json",
  "sha2",
  "sqlx",
  "subtle",

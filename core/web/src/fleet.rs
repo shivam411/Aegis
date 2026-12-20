@@ -13,7 +13,7 @@ use crate::auth::{required_role, Principal, HUB_CSRF};
 use crate::dto::ErrorBody;
 use crate::fleet_client::{self, FleetError, Node};
 use crate::{ApiError, ApiJson, ApiResult, AppState};
-use aegis_auth::{Role, ServerRecord, Visibility};
+use aegis_auth::{Role, ServerGrant, ServerRecord};
 use axum::body::Body;
 use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderName, HeaderValue, StatusCode};
@@ -93,9 +93,14 @@ fn request_for(
     key: &str,
     actor: &str,
     role: Role,
+    apps: Option<&[String]>,
     body: Body,
 ) -> Result<Request<Body>, ApiError> {
     Request::builder()
+        .header(
+            "x-aegis-apps",
+            apps.map_or_else(|| "*".to_string(), |ids| ids.join(",")),
+        )
         .method(method)
         .uri(path_and_query)
         .header(header::AUTHORIZATION, format!("Bearer {key}"))
@@ -124,6 +129,7 @@ async fn probe(
         key,
         actor,
         Role::Admin,
+        None,
         Body::empty(),
     )?;
     let res = fleet_client::send(&node, req).await.map_err(fleet_error)?;
@@ -168,7 +174,26 @@ pub(crate) async fn list_servers(
     State(st): State<AppState>,
     Extension(principal): Extension<Principal>,
 ) -> ApiResult<Json<Vec<ServerDto>>> {
-    let records = st.auth.list_servers().await.map_err(ApiError::internal)?;
+    let mut records = st.auth.list_servers().await.map_err(ApiError::internal)?;
+    let is_admin = matches!(
+        &principal,
+        Principal::User {
+            role: Role::Admin,
+            ..
+        }
+    );
+    if !is_admin {
+        // Everyone else sees only the servers they were given, without addresses.
+        let granted = match &principal {
+            Principal::User { username, .. } => st
+                .auth
+                .server_grants(username)
+                .await
+                .map_err(ApiError::internal)?,
+            Principal::Token { .. } => Vec::new(),
+        };
+        records.retain(|r| granted.iter().any(|g| g.server_id == r.id));
+    }
     let actor = actor_name(&principal);
     let checks = records.iter().map(|rec| {
         let key = st.control.server_key(&rec.id);
@@ -215,12 +240,16 @@ pub(crate) async fn list_servers(
         out.push(ServerDto {
             id: rec.id,
             name: rec.name,
-            url: Some(rec.url),
-            pin: rec.pin,
+            url: is_admin.then_some(rec.url),
+            pin: if is_admin { rec.pin } else { None },
             local: false,
             status: status.into(),
             version,
-            error,
+            error: if is_admin {
+                error
+            } else {
+                error.map(|_| "Not reachable".into())
+            },
         });
     }
     Ok(Json(out))
@@ -324,11 +353,10 @@ const FORWARD: [&str; 6] = [
 pub(crate) async fn proxy(
     State(st): State<AppState>,
     Extension(principal): Extension<Principal>,
-    Extension(vis): Extension<Visibility>,
     Path((server, rest)): Path<(String, String)>,
     req: Request,
 ) -> Response {
-    match forward(st, principal, vis, server, rest, req).await {
+    match forward(st, principal, server, rest, req).await {
         Ok(res) => res,
         Err(e) => e.into_response(),
     }
@@ -337,7 +365,6 @@ pub(crate) async fn proxy(
 async fn forward(
     st: AppState,
     principal: Principal,
-    vis: Visibility,
     server: String,
     rest: String,
     req: Request,
@@ -356,21 +383,29 @@ async fn forward(
         return Err(ApiError::bad_request("Not a valid path on a server"));
     }
     let inner = format!("/api/v1/{rest}");
+    let rec = find(&st, &server).await?;
+    // Admins can do everything everywhere; everyone else only what they were granted on this server.
+    let (role, apps) = if *role == Role::Admin {
+        (Role::Admin, None)
+    } else {
+        let grant = st
+            .auth
+            .server_grant(username, &rec.id)
+            .await
+            .map_err(ApiError::internal)?
+            .ok_or_else(|| {
+                ApiError::forbidden("You have no access to this server; ask an admin to grant it")
+            })?;
+        (grant.role, grant.apps)
+    };
     let needed = required_role(req.method(), &inner);
-    if *role < needed {
+    if role < needed {
         return Err(ApiError::forbidden(format!(
-            "This needs the {} role; you are a {}",
+            "This needs the {} role on this server; you have {}",
             needed.as_str(),
             role.as_str()
         )));
     }
-    // Until per-server access rules exist, only users who see every app may act on other servers.
-    if !vis.sees_all() {
-        return Err(ApiError::forbidden(
-            "Your account is limited to some apps and can't use other servers yet",
-        ));
-    }
-    let rec = find(&st, &server).await?;
     let key = st.control.server_key(&rec.id).ok_or_else(|| {
         ApiError::new(
             StatusCode::BAD_GATEWAY,
@@ -387,7 +422,15 @@ async fn forward(
         None => inner.clone(),
     };
     let (parts, body) = req.into_parts();
-    let mut out = request_for(&method, &path_and_query, &key, username, *role, body)?;
+    let mut out = request_for(
+        &method,
+        &path_and_query,
+        &key,
+        username,
+        role,
+        apps.as_deref(),
+        body,
+    )?;
     for name in FORWARD {
         if let Some(v) = parts.headers.get(name) {
             out.headers_mut()
@@ -429,4 +472,112 @@ async fn forward(
         HeaderValue::from_str(&rec.name).unwrap_or(HeaderValue::from_static("")),
     );
     Ok(response)
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct GrantDto {
+    /// A server id from `GET /servers`.
+    pub server: String,
+    /// viewer, deployer or admin: the user's role on that server.
+    pub role: String,
+    /// Project ids on that server the user may see; omit (or null) for every app.
+    pub apps: Option<Vec<String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GrantsRequest {
+    /// The full list; servers not listed are not accessible to the user.
+    pub grants: Vec<GrantDto>,
+}
+
+#[utoipa::path(get, path = "/api/v1/users/{user}/servers", tag = "servers",
+    params(("user" = String, Path, description = "User name")),
+    responses((status = 200, description = "What the user may do on other servers", body = GrantsRequest),
+              (status = 404, body = ErrorBody)))]
+pub(crate) async fn get_grants(
+    State(st): State<AppState>,
+    Path(user): Path<String>,
+) -> ApiResult<Json<GrantsRequest>> {
+    if !st
+        .auth
+        .user_exists(&user)
+        .await
+        .map_err(ApiError::internal)?
+    {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("No user '{user}'"),
+        ));
+    }
+    let grants = st
+        .auth
+        .server_grants(&user)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(GrantsRequest {
+        grants: grants
+            .into_iter()
+            .map(|g| GrantDto {
+                server: g.server_id,
+                role: g.role.as_str().into(),
+                apps: g.apps,
+            })
+            .collect(),
+    }))
+}
+
+#[utoipa::path(put, path = "/api/v1/users/{user}/servers", tag = "servers",
+    params(("user" = String, Path, description = "User name")),
+    request_body = GrantsRequest,
+    responses((status = 200, body = GrantsRequest),
+              (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
+pub(crate) async fn set_grants(
+    State(st): State<AppState>,
+    Extension(principal): Extension<Principal>,
+    Path(user): Path<String>,
+    ApiJson(req): ApiJson<GrantsRequest>,
+) -> ApiResult<Json<GrantsRequest>> {
+    let servers = st.auth.list_servers().await.map_err(ApiError::internal)?;
+    let mut grants = Vec::new();
+    for g in &req.grants {
+        let rec = servers
+            .iter()
+            .find(|s| s.id == g.server || s.name == g.server)
+            .ok_or_else(|| ApiError::bad_request(format!("No server '{}'", g.server)))?;
+        let role = Role::parse(&g.role)
+            .ok_or_else(|| ApiError::bad_request("role must be viewer, deployer or admin"))?;
+        if grants.iter().any(|x: &ServerGrant| x.server_id == rec.id) {
+            return Err(ApiError::bad_request(format!(
+                "'{}' is listed twice",
+                rec.name
+            )));
+        }
+        grants.push(ServerGrant {
+            server_id: rec.id.clone(),
+            role,
+            apps: g.apps.clone(),
+        });
+    }
+    if !st
+        .auth
+        .set_server_grants(&user, &grants)
+        .await
+        .map_err(ApiError::internal)?
+    {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("No user '{user}'"),
+        ));
+    }
+    st.control
+        .record(
+            "UserServerAccessChanged",
+            json!({"user": user, "servers": grants.len(), "actor": actor_name(&principal)}),
+        )
+        .await?;
+    get_grants(State(st), Path(user)).await
 }

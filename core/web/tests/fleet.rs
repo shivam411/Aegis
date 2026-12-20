@@ -75,6 +75,12 @@ impl User {
     }
 }
 
+/// The id of the first server besides this one.
+async fn list_id(admin: &User, hub: &Api) -> String {
+    let (_, list) = admin.call(hub, "GET", "/api/v1/servers", json!({})).await;
+    list[1]["id"].as_str().unwrap().to_string()
+}
+
 /// Serves `node` on a real port and returns its address.
 async fn serve_node(node: &Api) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -178,6 +184,16 @@ async fn a_hub_manages_another_server() {
             .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
+    let server_id = list_id(&admin, &hub).await;
+    let (status, body) = admin
+        .call(
+            &hub,
+            "PUT",
+            "/api/v1/users/vic/servers",
+            json!({"grants": [{"server": server_id, "role": "viewer"}]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let vic = login(&hub, "vic", PW).await;
     let (status, _) = vic
         .call(&hub, "GET", "/api/v1/servers/vps2/projects", json!({}))
@@ -192,8 +208,15 @@ async fn a_hub_manages_another_server() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    // Managing the list of servers is for admins.
-    let (status, _) = vic.call(&hub, "GET", "/api/v1/servers", json!({})).await;
+    // Adding servers is for the owner.
+    let (status, _) = vic
+        .call(
+            &hub,
+            "POST",
+            "/api/v1/servers",
+            json!({"name": "x", "url": "http://127.0.0.1:9", "key": "k"}),
+        )
+        .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // An API token never reaches other servers.
@@ -201,6 +224,70 @@ async fn a_hub_manages_another_server() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = hub.get("/api/v1/servers").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Without a grant a non-admin gets nothing on the other server, and sees it nowhere.
+    let dee = login(&hub, "dee", PW).await;
+    let (status, _) = dee
+        .call(&hub, "GET", "/api/v1/servers/vps2/projects", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, list) = dee.call(&hub, "GET", "/api/v1/servers", json!({})).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+
+    // Grant dee the deployer role on vps2, for one of its two apps.
+    let mut ids = Vec::new();
+    for name in ["shop", "blog"] {
+        let id = node
+            .state
+            .control
+            .register_project(aegis_control::RegisterProject {
+                name: name.into(),
+                repository_url: format!("https://github.com/acme/{name}.git"),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .id;
+        ids.push(id.to_string());
+    }
+    let (status, body) = admin
+        .call(
+            &hub,
+            "PUT",
+            "/api/v1/users/dee/servers",
+            json!({"grants": [{"server": server_id, "role": "deployer", "apps": [ids[0]]}]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = dee
+        .call(&hub, "GET", "/api/v1/servers/vps2/projects", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let names: Vec<&str> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["shop"], "only the granted app is visible");
+    // The other app does not exist as far as dee can tell.
+    let (status, _) = dee
+        .call(&hub, "GET", "/api/v1/servers/vps2/projects/blog", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The role is the grant's: a deployer may not change settings there.
+    let (status, _) = dee
+        .call(
+            &hub,
+            "PUT",
+            "/api/v1/servers/vps2/projects/shop/hide",
+            json!({"password": "x"}),
+        )
+        .await;
+    assert_ne!(status, StatusCode::OK);
+    let (_, list) = dee.call(&hub, "GET", "/api/v1/servers", json!({})).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert!(list[1]["url"].is_null(), "addresses are for admins");
 
     // Removing the server stops the proxy; the server itself is untouched.
     let (status, _) = admin

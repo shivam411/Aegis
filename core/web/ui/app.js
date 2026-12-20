@@ -159,7 +159,9 @@ class ApiError extends Error {
 
 const state = {
   // The server being managed: "local" (the one this dashboard is served from) or a server id.
+  // "all" shows every server on the Overview; with no choice made yet it is picked once a second server exists.
   server: (() => { try { return localStorage.getItem('aegis.server') || 'local'; } catch { return 'local'; } })(),
+  serverChosen: (() => { try { return !!localStorage.getItem('aegis.server'); } catch { return true; } })(),
   servers: [],
   session: null,
   csrf: null,
@@ -176,7 +178,7 @@ const HUB_LOCAL = /^\/(auth|users|tokens|servers)(\/|$|\?)/;
 
 /** The URL for an API path, aimed at the server being managed. */
 function apiUrl(path) {
-  const scoped = state.server !== 'local' && !HUB_LOCAL.test(path);
+  const scoped = state.server !== 'local' && state.server !== 'all' && !HUB_LOCAL.test(path);
   return `/api/v1${scoped ? `/servers/${encodeURIComponent(state.server)}` : ''}${path}`;
 }
 
@@ -188,6 +190,14 @@ function scopeUrl(url) {
 function setServer(id) {
   try { localStorage.setItem('aegis.server', id); } catch { /* private mode */ }
   state.server = id;
+  state.serverChosen = true;
+}
+
+/** Opens a page on one server (from the all-servers overview). */
+function openOnServer(id, path) {
+  setServer(id);
+  location.hash = `#${path}`;
+  location.reload();
 }
 
 async function api(method, path, body) {
@@ -758,6 +768,7 @@ function shell(section) {
       location.hash = '#/';
       location.reload();
     });
+    window.addEventListener('hashchange', updateServerBanner);
     const bar = h('header', { class: 'topbar' },
       h('a', { class: 'brand', href: '#/' }, h('img', { src: '/assets/favicon.svg', alt: '' }), h('span', {}, 'Aegis')),
       switcher,
@@ -800,7 +811,12 @@ async function loadServers() {
   }
   state.servers = list;
   const sw = $('#server-switch');
-  if (state.server !== 'local' && !list.some((x) => x.id === state.server)) {
+  if (!state.serverChosen && list.length > 1) {
+    // First time with several servers: start on the all-servers view.
+    state.server = 'all';
+    if (currentPath() === '/') render();
+  }
+  if (state.server !== 'local' && state.server !== 'all' && !list.some((x) => x.id === state.server)) {
     setServer('local');
     location.hash = '#/';
     location.reload();
@@ -808,16 +824,34 @@ async function loadServers() {
   }
   if (sw) {
     sw.hidden = list.length < 2;
-    replace(sw, list.map((x) => h('option', { value: x.id, selected: x.id === state.server }, `${x.name}${x.status === 'online' ? '' : ` (${x.status})`}`)));
+    replace(sw, [
+      h('option', { value: 'all' }, 'All servers'),
+      ...list.map((x) => h('option', { value: x.id }, `${x.name}${x.status === 'online' ? '' : ` (${x.status})`}`)),
+    ]);
     sw.value = state.server;
   }
   const remote = list.find((x) => x.id === state.server && !x.local);
   document.body.classList.toggle('remote-server', !!remote);
+  updateServerBanner();
+}
+
+/** A bar that says which server the page is acting on, whenever it isn't the obvious one. */
+function updateServerBanner() {
+  const remote = state.servers.find((x) => x.id === state.server && !x.local);
+  const hub = state.servers.find((x) => x.local);
+  let text = '';
+  if (remote) text = `Managing ${remote.name}${remote.url ? ` (${remote.url})` : ''}. Everything you do here happens on that server.`;
+  else if (state.server === 'all' && currentPath() !== '/' && hub) text = `Showing ${hub.name} only. Choose a server in the menu to manage another.`;
   let tag = $('#server-banner');
-  if (remote && !tag) {
-    tag = h('div', { id: 'server-banner', class: 'server-banner', role: 'status' }, `Managing ${remote.name} (${remote.url}). Everything you do here happens on that server.`);
+  if (!text) {
+    tag?.remove();
+    return;
+  }
+  if (!tag) {
+    tag = h('div', { id: 'server-banner', class: 'server-banner', role: 'status' });
     $('#update-banner')?.before(tag);
   }
+  tag.textContent = text;
 }
 
 function showAssistantNav(on) {
@@ -1266,7 +1300,56 @@ function loginPage() {
 // Overview
 // ----------------------------------------------------------------------
 
+/** The Overview with several servers: every server's apps in one place. */
+async function fleetOverviewPage(main, ctx) {
+  const body = h('div', { 'data-fleet': '' }, h('p', { class: 'muted small' }, 'Asking every server…'));
+  append(main, pageHeader('All servers', 'servers',
+    can('admin') ? h('a', { class: 'btn', href: '#/servers' }, 'Manage servers') : null), body);
+  const load = async () => {
+  const servers = await api('GET', '/servers');
+  if (!ctx.alive()) return;
+  state.servers = servers;
+  const results = await Promise.all(servers.map(async (x) => {
+    if (x.status !== 'online') return { server: x, apps: [], error: x.error || x.status };
+    try {
+      return { server: x, apps: await api('GET', x.local ? '/projects' : `/servers/${enc(x.id)}/projects`) };
+    } catch (err) {
+      return { server: x, apps: [], error: err.message };
+    }
+  }));
+  if (!ctx.alive()) return;
+  const all = results.flatMap((r) => r.apps);
+  const running = all.filter((p) => p.process?.status === 'Running').length;
+  const stat = (label, value) => h('div', { class: 'card stat' }, h('div', { class: 'muted small' }, label), h('div', { class: 'big' }, String(value)));
+  replace(body,
+    h('div', { class: 'grid stats' },
+      stat('Servers online', `${results.filter((r) => !r.error).length} of ${results.length}`),
+      stat('Apps', all.length),
+      stat('Running', running)),
+    results.map(({ server, apps, error }) => h('section', { class: 'card', 'data-card': 'fleet-server', 'data-server': server.name },
+      h('div', { class: 'card-header' },
+        h('h2', {}, server.name), pill(error ? 'unreachable' : 'online', error ? 'warn' : 'ok'),
+        h('span', { class: 'muted small' }, server.version || ''),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn small', type: 'button', 'data-action': 'manage-server', onclick: () => openOnServer(server.id, '/') }, 'Manage this server')),
+      h('div', { class: 'card-body' },
+        error ? h('p', { class: 'muted small' }, error)
+          : !apps.length ? h('p', { class: 'muted small' }, 'No apps on this server.')
+            : h('table', { class: 'table' },
+              h('thead', {}, h('tr', {}, ['App', 'Status', 'Live', 'Memory · CPU', 'Domains'].map((t) => h('th', {}, t)))),
+              h('tbody', {}, apps.map((p) => h('tr', { 'data-app': p.name },
+                h('td', {}, h('a', { href: `#/apps/${enc(p.name)}`, onclick: (e) => { e.preventDefault(); openOnServer(server.id, `/apps/${enc(p.name)}`); } }, p.name)),
+                h('td', {}, processPill(p)),
+                h('td', { class: 'mono small' }, p.current_release || '–'),
+                h('td', { class: 'small' }, memberUsageText(p)),
+                h('td', { class: 'small' }, (p.domains || []).map((d) => d.domain).join(', ') || '–')))))))));
+  };
+  await load();
+  every(ctx, 15000, () => load().catch(() => {}));
+}
+
 async function overviewPage(main, ctx) {
+  if (state.server === 'all' && state.servers.length > 1) return fleetOverviewPage(main, ctx);
   const hostEl = h('div', { class: 'grid stats', id: 'host' });
   const appsEl = h('div', { id: 'apps' });
   const barEl = h('div', { id: 'apps-bar' });
@@ -5981,6 +6064,73 @@ function appAccessPicker(apps, initial) {
   };
 }
 
+/**
+ * What a user may do on each other server: no access, or a role there for every
+ * app or only some. Saved as the user's grants on the hub.
+ */
+async function serverAccessDialog(u) {
+  const remote = state.servers.filter((x) => !x.local);
+  let current;
+  try {
+    current = (await api('GET', `/users/${enc(u.username)}/servers`)).grants;
+  } catch (err) {
+    toast(err.message, 'bad');
+    return;
+  }
+  // Each server's apps, to pick from (an offline server can only keep what it has).
+  const appsOf = {};
+  await Promise.all(remote.map(async (x) => {
+    try {
+      appsOf[x.id] = await api('GET', `/servers/${enc(x.id)}/projects`);
+    } catch {
+      appsOf[x.id] = null;
+    }
+  }));
+  const rows = remote.map((x) => {
+    const g = current.find((c) => c.server === x.id);
+    const role = h('select', { 'aria-label': `Role of ${u.username} on ${x.name}`, 'data-server-role': x.name },
+      h('option', { value: '' }, 'No access'),
+      ['viewer', 'deployer', 'admin'].map((r) => h('option', { value: r, selected: g?.role === r }, r)));
+    role.value = g?.role || '';
+    const all = h('input', { type: 'radio', name: `sa-${x.id}`, value: 'all', checked: !g || g.apps === null });
+    const some = h('input', { type: 'radio', name: `sa-${x.id}`, value: 'some', checked: !!g && g.apps !== null });
+    const apps = appsOf[x.id] || [];
+    const boxes = apps.map((a) => ({
+      id: a.id,
+      box: h('input', { type: 'checkbox', value: a.id, checked: !!g?.apps?.includes(a.id), 'aria-label': `Can see ${a.name} on ${x.name}` }),
+      name: a.name,
+    }));
+    const list = h('div', { class: 'app-access-list' },
+      boxes.length ? boxes.map((b) => h('label', { class: 'small' }, b.box, ' ', b.name)) : h('span', { class: 'muted small' }, appsOf[x.id] === null ? 'This server is not reachable right now.' : 'No apps yet.'));
+    const apply = () => { list.hidden = all.checked || !role.value; all.disabled = some.disabled = !role.value; };
+    role.addEventListener('change', apply);
+    all.addEventListener('change', apply);
+    some.addEventListener('change', apply);
+    apply();
+    return {
+      server: x,
+      el: h('fieldset', { class: 'field', 'data-server-access': x.name },
+        h('legend', {}, x.name),
+        h('div', { class: 'row' }, role,
+          h('label', { class: 'small' }, all, ' All apps'), h('label', { class: 'small' }, some, ' Only these apps')),
+        list),
+      read: () => (role.value ? { server: x.id, role: role.value, apps: all.checked ? null : boxes.filter((b) => b.box.checked).map((b) => b.id) } : null),
+    };
+  });
+  let grants = null;
+  const result = await modal(() => h('form', { method: 'dialog', onsubmit: () => { grants = rows.map((r) => r.read()).filter(Boolean); } },
+    h('div', { class: 'dialog-body' },
+      h('h2', {}, `Servers ${u.username} can use`),
+      h('p', { class: 'muted' }, 'Pick a role per server and which of its apps they may see; the role applies only there. Admins can use every server. Servers added later stay closed until you grant them.'),
+      rows.map((r) => r.el)),
+    h('div', { class: 'form-actions' },
+      h('button', { class: 'btn', value: 'cancel', type: 'submit', formnovalidate: true }, 'Cancel'),
+      h('button', { class: 'btn primary', value: 'ok', type: 'submit', 'data-confirm': '' }, 'Save'))));
+  if (result !== 'ok' || !grants) return false;
+  const done = await run(null, () => api('PUT', `/users/${enc(u.username)}/servers`, { grants }), `${u.username}: server access saved`);
+  return done !== undefined;
+}
+
 /** Admins: create users, change roles, reset passwords, delete users. */
 function usersCard(ctx, me) {
   const tbody = h('tbody');
@@ -6049,6 +6199,9 @@ function usersCard(ctx, me) {
         const done = await run(appsBtn, () => api('PUT', `/users/${enc(u.username)}`, fields), `${u.username}: apps saved`);
         if (done !== undefined) load().catch(() => {});
       });
+      const serversBtn = state.servers.some((x) => !x.local) && u.role !== 'admin'
+        ? h('button', { class: 'btn small', type: 'button', 'data-action': 'user-servers', onclick: () => serverAccessDialog(u) }, 'Servers')
+        : null;
       const dockerBox = h('input', { type: 'checkbox', checked: u.docker_access, disabled: u.owner, 'aria-label': `${u.username} can see Docker`, 'data-docker-access': u.username, title: u.owner ? 'The owner always has Docker access' : 'Can see Docker containers and their logs' });
       dockerBox.addEventListener('change', async () => {
         const done = await run(dockerBox, () => api('PUT', `/users/${enc(u.username)}`, { docker_access: dockerBox.checked }),
@@ -6058,7 +6211,7 @@ function usersCard(ctx, me) {
       return h('tr', { 'data-user': u.username },
         h('td', { 'data-label': 'User', class: 'mono' }, u.username, u.username === me ? h('span', { class: 'muted small' }, ' (you)') : null, u.owner ? [' ', pill('Owner', 'info')] : null),
         h('td', { 'data-label': 'Role' }, sel),
-        h('td', { 'data-label': 'Apps', title: u.all_apps ? '' : u.apps.join(', ') }, appsBtn),
+        h('td', { 'data-label': 'Apps', title: u.all_apps ? '' : u.apps.join(', ') }, appsBtn, serversBtn ? ' ' : null, serversBtn),
         h('td', { 'data-label': 'Docker' }, dockerBox),
         h('td', { 'data-label': 'Created' }, timeEl(u.created_at)),
         h('td', { class: 'actions' }, resetBtn, ' ', deleteBtn));

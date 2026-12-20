@@ -307,6 +307,76 @@
         }
       }
     },
+    "/api/v1/auth/sessions": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "my_sessions",
+        "responses": {
+          "200": {
+            "description": "Your open sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/sessions/others": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "end_other_sessions",
+        "responses": {
+          "200": {
+            "description": "How many other sessions were ended"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "end_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "A session id from the list",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/backups": {
       "get": {
         "tags": [
@@ -5069,6 +5139,196 @@
         }
       }
     },
+    "/api/v1/users/{user}/access": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "get_rules",
+        "parameters": [
+          {
+            "name": "user",
+            "in": "path",
+            "description": "User name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "set_rules",
+        "parameters": [
+          {
+            "name": "user",
+            "in": "path",
+            "description": "User name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RulesDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulesDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{user}/servers": {
+      "get": {
+        "tags": [
+          "servers"
+        ],
+        "operationId": "get_grants",
+        "parameters": [
+          {
+            "name": "user",
+            "in": "path",
+            "description": "User name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the user may do on other servers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantsRequest"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "servers"
+        ],
+        "operationId": "set_grants",
+        "parameters": [
+          {
+            "name": "user",
+            "in": "path",
+            "description": "User name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantsRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/hooks/github/groups/{group}": {
       "post": {
         "tags": [
@@ -6374,6 +6634,40 @@
           }
         }
       },
+      "DeviceDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "ip",
+          "user_agent",
+          "created_at",
+          "last_seen",
+          "current"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "The session making this request."
+          },
+          "id": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "last_seen": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user_agent": {
+            "type": "string"
+          }
+        }
+      },
       "DiffLineDto": {
         "type": "object",
         "required": [
@@ -6725,6 +7019,49 @@
             "type": "object"
           }
         }
+      },
+      "GrantDto": {
+        "type": "object",
+        "required": [
+          "server",
+          "role"
+        ],
+        "properties": {
+          "apps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Project ids on that server the user may see; omit (or null) for every app."
+          },
+          "role": {
+            "type": "string",
+            "description": "viewer, deployer or admin: the user's role on that server."
+          },
+          "server": {
+            "type": "string",
+            "description": "A server id from `GET /servers`."
+          }
+        }
+      },
+      "GrantsRequest": {
+        "type": "object",
+        "required": [
+          "grants"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantDto"
+            },
+            "description": "The full list; servers not listed are not accessible to the user."
+          }
+        },
+        "additionalProperties": false
       },
       "GroupDeployAccepted": {
         "type": "object",
@@ -8589,6 +8926,31 @@
             "description": "The release that is now live."
           }
         }
+      },
+      "RulesDto": {
+        "type": "object",
+        "required": [
+          "allowed_ips"
+        ],
+        "properties": {
+          "allowed_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "IP addresses or CIDR ranges (such as `203.0.113.7` or `10.0.0.0/8`) the user may\nsign in from. Empty: from anywhere."
+          },
+          "max_ips": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "At most this many different IP addresses signed in at once; a newer sign-in ends\nthe sessions of the addresses used longest ago. Null: no limit.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "SampleDto": {
         "type": "object",

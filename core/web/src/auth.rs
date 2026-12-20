@@ -56,18 +56,25 @@ impl Principal {
 pub enum Credential {
     Token(String),
     Session(String),
+    /// A hub's key, with the apps the hub says this user may see (`None`: all).
+    Hub {
+        token: String,
+        apps: Option<Vec<String>>,
+    },
 }
 
 impl Credential {
     pub async fn still_valid(&self, auth: &aegis_auth::AuthStore) -> bool {
         match self {
-            Self::Token(t) => matches!(auth.authenticate_token(t).await, Ok(Some(_))),
+            Self::Token(t) | Self::Hub { token: t, .. } => {
+                matches!(auth.authenticate_token(t).await, Ok(Some(_)))
+            }
             Self::Session(s) => matches!(auth.session(s).await, Ok(Some(_))),
         }
     }
 }
 
-fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(crate) fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -98,9 +105,13 @@ pub(crate) async fn authenticate(
             return Ok(None);
         };
         if info.scope == TokenScope::Hub {
+            let (principal, apps) = hub_principal(headers)?;
             return Ok(Some((
-                hub_principal(headers)?,
-                Credential::Token(token.to_string()),
+                principal,
+                Credential::Hub {
+                    token: token.to_string(),
+                    apps,
+                },
             )));
         }
         return Ok(Some((
@@ -137,7 +148,7 @@ pub(crate) async fn authenticate(
 pub(crate) const HUB_CSRF: &str = "hub";
 
 /// A hub acts for one of its own users: it names them and their role.
-fn hub_principal(headers: &HeaderMap) -> Result<Principal, ApiError> {
+fn hub_principal(headers: &HeaderMap) -> Result<(Principal, Option<Vec<String>>), ApiError> {
     let actor = headers
         .get("x-aegis-actor")
         .and_then(|v| v.to_str().ok())
@@ -147,14 +158,28 @@ fn hub_principal(headers: &HeaderMap) -> Result<Principal, ApiError> {
         .get("x-aegis-role")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| Role::parse(v.trim()));
+    // `*` (or no header): every app; otherwise the project ids the user may see.
+    let apps = match headers.get("x-aegis-apps").and_then(|v| v.to_str().ok()) {
+        None | Some("*") => None,
+        Some(list) => Some(
+            list.split(',')
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+    };
     match (actor, role) {
-        (Some(actor), Some(role)) => Ok(Principal::User {
-            // Never equal to a local username, so local owner-only checks refuse it.
-            username: format!("{actor}@hub"),
-            role,
-            csrf_token: HUB_CSRF.to_string(),
-            expires_at: i64::MAX,
-        }),
+        (Some(actor), Some(role)) => Ok((
+            Principal::User {
+                // Never equal to a local username, so local owner-only checks refuse it.
+                username: format!("{actor}@hub"),
+                role,
+                csrf_token: HUB_CSRF.to_string(),
+                expires_at: i64::MAX,
+            },
+            apps,
+        )),
         _ => Err(ApiError::bad_request(
             "A hub key needs the X-Aegis-Actor and X-Aegis-Role headers",
         )),
@@ -240,6 +265,7 @@ pub(crate) fn required_role(method: &Method, path: &str) -> Role {
         // Listing, adding and removing servers is for admins. Anything under
         // /servers/<server>/ is another server's API: the proxy checks the
         // role that request needs there.
+        ["servers"] if read => Role::Viewer,
         ["servers"] | ["servers", _] => Role::Admin,
         ["servers", _, ..] => Role::Viewer,
         ["system", "fleet"] => Role::Admin,
@@ -281,6 +307,18 @@ pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Ne
     let (principal, credential) = match authenticate(&st, req.headers()).await {
         Ok(Some(found)) => found,
         Ok(None) => {
+            // A cookie that was ended because the user signed in from too many
+            // addresses gets a reason the page can show.
+            if let Some(cookie) = cookie_value(req.headers(), SESSION_COOKIE) {
+                if st.auth.was_replaced(&cookie).await.unwrap_or(false) {
+                    return ApiError::new(
+                        StatusCode::UNAUTHORIZED,
+                        "session_replaced",
+                        "You were signed out because this account signed in from another address. Sign in again to continue.",
+                    )
+                    .into_response();
+                }
+            }
             let mut res = ApiError::unauthenticated(
                 "Sign in (POST /api/v1/auth/login) or send Authorization: Bearer <api token>",
             )
@@ -293,6 +331,23 @@ pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Ne
         }
         Err(e) => return e.into_response(),
     };
+
+    // A user with an allow list may only keep using a session from those addresses.
+    if let (Principal::User { username, .. }, Credential::Session(_)) = (&principal, &credential) {
+        let peer = req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0);
+        let ip = client_ip(&st, peer, req.headers());
+        if !st.auth.ip_allowed(username, &ip).await.unwrap_or(true) {
+            return ApiError::new(
+                StatusCode::FORBIDDEN,
+                "ip_not_allowed",
+                "This account may not be used from your IP address",
+            )
+            .into_response();
+        }
+    }
 
     let mutating = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     match &principal {
@@ -459,16 +514,39 @@ pub(crate) async fn login(
         .map_err(ApiError::internal)?
         .map(|u| u.role)
         .unwrap_or(Role::Viewer);
-    let session = st
+    if !st
         .auth
-        .create_session(&username)
+        .ip_allowed(&username, &ip)
+        .await
+        .map_err(ApiError::internal)?
+    {
+        audit(
+            &st,
+            format!("user:{}", username),
+            "UserLoginBlockedByIp",
+            json!({"username": username, "ip": ip}),
+        )
+        .await;
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "ip_not_allowed",
+            "This account may not sign in from your IP address",
+        ));
+    }
+    let agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let (session, replaced) = st
+        .auth
+        .create_session_from(&username, &ip, agent)
         .await
         .map_err(ApiError::internal)?;
     audit(
         &st,
         format!("user:{}", username),
         "UserLoggedIn",
-        json!({"username": username, "ip": ip}),
+        json!({"username": username, "ip": ip, "sessions_ended": replaced}),
     )
     .await;
 

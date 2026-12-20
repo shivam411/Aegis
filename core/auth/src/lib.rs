@@ -159,6 +159,14 @@ impl Visibility {
         Self::default()
     }
 
+    /// Sees only these apps (a hub passing on what a user may see on a server).
+    pub fn only(ids: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            allowed: Some(ids.into_iter().collect()),
+            ..Self::default()
+        }
+    }
+
     /// True when the request must act as if the app does not exist.
     pub fn hides(&self, project_id: &str) -> bool {
         self.locked.contains(project_id)
@@ -243,6 +251,35 @@ impl TokenScope {
             _ => None,
         }
     }
+}
+
+/// A user's optional sign-in rules; both are off by default.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UserRules {
+    /// Addresses or CIDR ranges the user may sign in from; empty: anywhere.
+    pub allowed_ips: Vec<String>,
+    /// At most this many different IP addresses signed in at once; `None`: no limit.
+    pub max_ips: Option<u32>,
+}
+
+/// An open session, for the "signed-in devices" list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionInfo {
+    /// Pass to `revoke_session`.
+    pub id: String,
+    pub ip: String,
+    pub user_agent: String,
+    pub created_at: i64,
+    pub last_seen: i64,
+}
+
+/// What a user may do on one server besides the hub.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerGrant {
+    pub server_id: String,
+    pub role: Role,
+    /// Project ids on that server; `None`: every app.
+    pub apps: Option<Vec<String>>,
 }
 
 /// A server managed from this hub.
@@ -428,6 +465,259 @@ impl AuthStore {
             csrf_token,
             expires_at: self.expiry(now, now),
         })
+    }
+
+    /// Opens a session from `ip` (and browser `user_agent`). When the user is
+    /// limited to N addresses at a time, sessions from the addresses used
+    /// least recently are ended; returns how many were.
+    pub async fn create_session_from(
+        &self,
+        username: &str,
+        ip: &str,
+        user_agent: &str,
+    ) -> Result<(NewSession, usize), anyhow::Error> {
+        let token = random_string(32);
+        let csrf_token = random_string(32);
+        let now = now_secs();
+        sqlx::query(
+            "INSERT INTO sessions (id_hash, username, csrf_token, created_at, last_seen, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(sha256_hex(&token))
+        .bind(username)
+        .bind(&csrf_token)
+        .bind(now)
+        .bind(now)
+        .bind(ip)
+        .bind(user_agent.chars().take(200).collect::<String>())
+        .execute(&self.pool)
+        .await?;
+        let evicted = self.enforce_max_ips(username, ip).await?;
+        Ok((
+            NewSession {
+                token,
+                csrf_token,
+                expires_at: self.expiry(now, now),
+            },
+            evicted,
+        ))
+    }
+
+    /// Keeps sessions from the `max_ips` most recently active addresses
+    /// (always including `newest_ip`) and ends the rest.
+    async fn enforce_max_ips(
+        &self,
+        username: &str,
+        newest_ip: &str,
+    ) -> Result<usize, anyhow::Error> {
+        let Some(limit) = sqlx::query("SELECT max_ips FROM users WHERE username = ?")
+            .bind(username)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(|r| r.try_get::<Option<i64>, _>(0))
+            .transpose()?
+            .flatten()
+            .filter(|n| *n > 0)
+        else {
+            return Ok(0);
+        };
+        let rows = sqlx::query(
+            "SELECT id_hash, ip FROM sessions WHERE username = ? ORDER BY last_seen DESC, created_at DESC",
+        )
+        .bind(username)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut kept: Vec<String> = vec![newest_ip.to_string()];
+        let mut ended = Vec::new();
+        for row in &rows {
+            let (id_hash, ip): (String, String) = (row.try_get(0)?, row.try_get(1)?);
+            if kept.contains(&ip) {
+                continue;
+            }
+            if (kept.len() as i64) < limit {
+                kept.push(ip);
+            } else {
+                ended.push(id_hash);
+            }
+        }
+        let now = now_secs();
+        for id_hash in &ended {
+            sqlx::query("DELETE FROM sessions WHERE id_hash = ?")
+                .bind(id_hash)
+                .execute(&self.pool)
+                .await?;
+            sqlx::query("INSERT OR REPLACE INTO replaced_sessions (id_hash, at) VALUES (?, ?)")
+                .bind(id_hash)
+                .bind(now)
+                .execute(&self.pool)
+                .await?;
+        }
+        sqlx::query("DELETE FROM replaced_sessions WHERE at < ?")
+            .bind(now - 86_400)
+            .execute(&self.pool)
+            .await?;
+        Ok(ended.len())
+    }
+
+    /// Whether this cookie belonged to a session that was ended because the
+    /// user signed in from too many addresses.
+    pub async fn was_replaced(&self, token: &str) -> Result<bool, anyhow::Error> {
+        Ok(
+            sqlx::query("SELECT 1 FROM replaced_sessions WHERE id_hash = ?")
+                .bind(sha256_hex(token))
+                .fetch_optional(&self.pool)
+                .await?
+                .is_some(),
+        )
+    }
+
+    /// The user's sign-in rules.
+    pub async fn user_rules(&self, username: &str) -> Result<UserRules, anyhow::Error> {
+        let max_ips = sqlx::query("SELECT max_ips FROM users WHERE username = ?")
+            .bind(username)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(|r| r.try_get::<Option<i64>, _>(0))
+            .transpose()?
+            .flatten()
+            .map(|n| n as u32);
+        let allowed_ips =
+            sqlx::query("SELECT cidr FROM user_allowed_ips WHERE username = ? ORDER BY cidr")
+                .bind(username)
+                .fetch_all(&self.pool)
+                .await?
+                .iter()
+                .map(|r| r.try_get::<String, _>(0))
+                .collect::<Result<_, _>>()?;
+        Ok(UserRules {
+            allowed_ips,
+            max_ips,
+        })
+    }
+
+    /// Replaces the user's rules. `Err(message)` when an address is malformed or
+    /// the user doesn't exist.
+    pub async fn set_user_rules(
+        &self,
+        username: &str,
+        allowed_ips: &[String],
+        max_ips: Option<u32>,
+    ) -> Result<Result<(), String>, anyhow::Error> {
+        if !self.user_exists(username).await? {
+            return Ok(Err(format!("No user '{username}'")));
+        }
+        if max_ips == Some(0) {
+            return Ok(Err("The number of addresses must be at least 1".into()));
+        }
+        let mut cleaned = Vec::new();
+        for entry in allowed_ips {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            if let Err(e) = entry.parse::<aegis_types::net::IpCidr>() {
+                return Ok(Err(e));
+            }
+            if !cleaned.iter().any(|c| c == entry) {
+                cleaned.push(entry.to_string());
+            }
+        }
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("UPDATE users SET max_ips = ? WHERE username = ?")
+            .bind(max_ips.map(i64::from))
+            .bind(username)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM user_allowed_ips WHERE username = ?")
+            .bind(username)
+            .execute(&mut *tx)
+            .await?;
+        for cidr in &cleaned {
+            sqlx::query("INSERT INTO user_allowed_ips (username, cidr) VALUES (?, ?)")
+                .bind(username)
+                .bind(cidr)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(Ok(()))
+    }
+
+    /// Switches both rules off (the `admin clear-access` recovery command).
+    pub async fn clear_user_rules(&self, username: &str) -> Result<bool, anyhow::Error> {
+        Ok(self.set_user_rules(username, &[], None).await?.is_ok())
+    }
+
+    /// Whether `ip` may be used by this user: always, unless they have an allow list.
+    pub async fn ip_allowed(&self, username: &str, ip: &str) -> Result<bool, anyhow::Error> {
+        let rules = self.user_rules(username).await?;
+        if rules.allowed_ips.is_empty() {
+            return Ok(true);
+        }
+        let Ok(addr) = ip.parse::<std::net::IpAddr>() else {
+            return Ok(false);
+        };
+        Ok(rules
+            .allowed_ips
+            .iter()
+            .filter_map(|c| c.parse::<aegis_types::net::IpCidr>().ok())
+            .any(|c| c.contains(addr)))
+    }
+
+    /// The id `list_sessions` reports for the session with this cookie.
+    pub fn session_id(token: &str) -> String {
+        sha256_hex(token).chars().take(16).collect()
+    }
+
+    /// The user's open sessions, most recently used first.
+    pub async fn list_sessions(&self, username: &str) -> Result<Vec<SessionInfo>, anyhow::Error> {
+        sqlx::query(
+            "SELECT id_hash, ip, user_agent, created_at, last_seen FROM sessions WHERE username = ? ORDER BY last_seen DESC",
+        )
+        .bind(username)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|r| {
+            let id_hash: String = r.try_get(0)?;
+            Ok(SessionInfo {
+                id: id_hash.chars().take(16).collect(),
+                ip: r.try_get(1)?,
+                user_agent: r.try_get(2)?,
+                created_at: r.try_get(3)?,
+                last_seen: r.try_get(4)?,
+            })
+        })
+        .collect()
+    }
+
+    /// Ends one of the user's sessions by the id from `list_sessions`.
+    pub async fn revoke_session(&self, username: &str, id: &str) -> Result<bool, anyhow::Error> {
+        if id.len() < 8 {
+            return Ok(false);
+        }
+        let res =
+            sqlx::query("DELETE FROM sessions WHERE username = ? AND substr(id_hash, 1, ?) = ?")
+                .bind(username)
+                .bind(id.len() as i64)
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    /// Ends every session of the user except the one with cookie `keep`
+    /// (`None`: all of them). Returns how many were ended.
+    pub async fn revoke_sessions(
+        &self,
+        username: &str,
+        keep: Option<&str>,
+    ) -> Result<u64, anyhow::Error> {
+        let res = sqlx::query("DELETE FROM sessions WHERE username = ? AND id_hash != ?")
+            .bind(username)
+            .bind(keep.map(sha256_hex).unwrap_or_default())
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected())
     }
 
     fn expiry(&self, created_at: i64, last_seen: i64) -> i64 {
@@ -670,6 +960,10 @@ impl AuthStore {
             .bind(username)
             .execute(&self.pool)
             .await?;
+        sqlx::query("DELETE FROM server_grants WHERE username = ?")
+            .bind(username)
+            .execute(&self.pool)
+            .await?;
         sqlx::query("DELETE FROM user_apps WHERE username = ?")
             .bind(username)
             .execute(&self.pool)
@@ -773,8 +1067,79 @@ impl AuthStore {
             .find(|s| s.id == key || s.name == key))
     }
 
+    pub async fn server_grants(&self, username: &str) -> Result<Vec<ServerGrant>, anyhow::Error> {
+        let rows = sqlx::query(
+            "SELECT server_id, role, apps FROM server_grants WHERE username = ? ORDER BY server_id",
+        )
+        .bind(username)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = Vec::new();
+        for row in &rows {
+            let role: String = row.try_get("role")?;
+            let apps: Option<String> = row.try_get("apps")?;
+            let Some(role) = Role::parse(&role) else {
+                continue;
+            };
+            out.push(ServerGrant {
+                server_id: row.try_get("server_id")?,
+                role,
+                apps: match apps {
+                    Some(json) => Some(serde_json::from_str(&json)?),
+                    None => None,
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    pub async fn server_grant(
+        &self,
+        username: &str,
+        server_id: &str,
+    ) -> Result<Option<ServerGrant>, anyhow::Error> {
+        Ok(self
+            .server_grants(username)
+            .await?
+            .into_iter()
+            .find(|g| g.server_id == server_id))
+    }
+
+    /// Replaces every grant of a user. Returns false if the user doesn't exist.
+    pub async fn set_server_grants(
+        &self,
+        username: &str,
+        grants: &[ServerGrant],
+    ) -> Result<bool, anyhow::Error> {
+        if !self.user_exists(username).await? {
+            return Ok(false);
+        }
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM server_grants WHERE username = ?")
+            .bind(username)
+            .execute(&mut *tx)
+            .await?;
+        for g in grants {
+            sqlx::query(
+                "INSERT OR REPLACE INTO server_grants (username, server_id, role, apps) VALUES (?, ?, ?, ?)",
+            )
+            .bind(username)
+            .bind(&g.server_id)
+            .bind(g.role.as_str())
+            .bind(g.apps.as_ref().map(serde_json::to_string).transpose()?)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// Returns false if there is no such server.
     pub async fn remove_server(&self, id: &str) -> Result<bool, anyhow::Error> {
+        sqlx::query("DELETE FROM server_grants WHERE server_id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         let res = sqlx::query("DELETE FROM servers WHERE id = ?")
             .bind(id)
             .execute(&self.pool)
@@ -1295,6 +1660,70 @@ mod role_tests {
             .await
             .unwrap();
         AuthStore::new(pool, AuthConfig::default()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn sign_in_rules_limit_addresses_and_allow_lists() {
+        let auth = store().await;
+        auth.bootstrap_admin().await.unwrap().unwrap();
+        auth.create_user("ana", "long-enough-password", Role::Viewer)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Off by default: any number of addresses, from anywhere.
+        let (a, ended) = auth
+            .create_session_from("ana", "1.1.1.1", "x")
+            .await
+            .unwrap();
+        assert_eq!(ended, 0);
+        assert!(auth.ip_allowed("ana", "9.9.9.9").await.unwrap());
+        let (_b, ended) = auth
+            .create_session_from("ana", "2.2.2.2", "x")
+            .await
+            .unwrap();
+        assert_eq!(ended, 0);
+
+        // One address at a time: the newest sign-in ends the others, and the
+        // old cookie can be told apart from one that never existed.
+        auth.set_user_rules("ana", &[], Some(1))
+            .await
+            .unwrap()
+            .unwrap();
+        let (c, ended) = auth
+            .create_session_from("ana", "3.3.3.3", "x")
+            .await
+            .unwrap();
+        assert_eq!(ended, 2);
+        assert!(auth.session(&a.token).await.unwrap().is_none());
+        assert!(auth.was_replaced(&a.token).await.unwrap());
+        assert!(!auth.was_replaced("never-existed").await.unwrap());
+        assert!(auth.session(&c.token).await.unwrap().is_some());
+        // The same address twice counts once.
+        let (_d, ended) = auth
+            .create_session_from("ana", "3.3.3.3", "y")
+            .await
+            .unwrap();
+        assert_eq!(ended, 0);
+        assert_eq!(auth.list_sessions("ana").await.unwrap().len(), 2);
+
+        // An allow list takes single addresses and ranges, and refuses nonsense.
+        auth.set_user_rules("ana", &["10.0.0.0/8".into(), "203.0.113.7".into()], None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(auth.ip_allowed("ana", "10.4.5.6").await.unwrap());
+        assert!(auth.ip_allowed("ana", "203.0.113.7").await.unwrap());
+        assert!(!auth.ip_allowed("ana", "203.0.113.8").await.unwrap());
+        assert!(!auth.ip_allowed("ana", "unknown").await.unwrap());
+        assert!(auth
+            .set_user_rules("ana", &["example.com".into()], None)
+            .await
+            .unwrap()
+            .is_err());
+        assert!(auth.clear_user_rules("ana").await.unwrap());
+        assert!(auth.ip_allowed("ana", "203.0.113.8").await.unwrap());
+        assert_eq!(auth.user_rules("ana").await.unwrap(), UserRules::default());
     }
 
     #[tokio::test]

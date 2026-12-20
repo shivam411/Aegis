@@ -2,6 +2,10 @@
 
 Admins only. **Servers** in the top bar (<kbd>g</kbd> then the menu). Concepts and security are in [Managing several servers](../servers.md).
 
+## All servers
+
+The default view with two or more servers: one page with every server's apps (status, live release, memory and CPU, domains), refreshed every 15 seconds. **Manage this server** or an app's name opens it on that server.
+
 ## The server menu
 
 When a second server exists, a menu appears next to the logo. Choose a server and every page (apps, deployments, events, logs, settings, System) shows and changes **that** server. A yellow bar under the top bar says which server you are on, so you do not change the wrong one by mistake. The choice is remembered in this browser.
@@ -22,3 +26,7 @@ A table of this server and the others: address, **status** (online, offline or e
 Aegis checks the key before saving it. The key is stored encrypted on the hub.
 
 Only the owner of the hub can add or remove servers.
+
+## Who may use a server
+
+Admins can use every server. For other users, choose **Servers** beside their name in **Account → Users**: pick a role per server (or no access) and all its apps or only some. A server added later is closed to non-admins until granted.

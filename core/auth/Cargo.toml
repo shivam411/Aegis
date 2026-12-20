@@ -7,6 +7,7 @@ edition = "2021"
 tokio = { workspace = true }
 anyhow = { workspace = true }
 sqlx = { workspace = true }
+serde_json = { workspace = true }
 chrono = { workspace = true }
 argon2 = "0.5"
 rand = "0.8"
