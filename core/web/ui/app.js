@@ -13,6 +13,25 @@ import { HELP, TOUR, DOCS_BASE } from './help.js';
 // ----------------------------------------------------------------------
 
 /** h('div', {class: 'x', onclick: fn}, 'text', child, [more]) */
+const EYE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19C5 19 1 12 1 12a19.7 19.7 0 0 1 5.1-5.9M9.9 4.2A10.6 10.6 0 0 1 12 4c7 0 11 8 11 8a19.5 19.5 0 0 1-3.2 4.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M1 1l22 22"/></svg>';
+
+/** Wraps a password input with an eye button that shows or hides what was typed. */
+function withEye(input) {
+  const btn = h('button', { class: 'eye', type: 'button', 'aria-label': 'Show password', 'aria-pressed': 'false', title: 'Show password', tabindex: '0' });
+  btn.innerHTML = EYE;
+  btn.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.innerHTML = show ? EYE_OFF : EYE;
+    btn.setAttribute('aria-pressed', String(show));
+    btn.setAttribute('aria-label', show ? 'Mask password' : 'Show password');
+    btn.title = show ? 'Mask password' : 'Show password';
+    input.focus();
+  });
+  return h('div', { class: 'pw-wrap' }, input, btn);
+}
+
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -1169,7 +1188,7 @@ function loginPage() {
   },
   error,
   h('div', { class: 'field' }, h('label', { for: 'username' }, 'Username'), username),
-  h('div', { class: 'field' }, h('label', { for: 'password' }, 'Password'), password),
+  h('div', { class: 'field' }, h('label', { for: 'password' }, 'Password'), withEye(password)),
   submit);
   replace($('#app'), h('div', { class: 'login-wrap' },
     h('div', { class: 'login' },
@@ -1503,15 +1522,53 @@ async function bulkAction(action, apps, btn, reload, after) {
   reload().catch(() => {});
 }
 
+/**
+ * A list of apps in deploy order with Move up / Move down buttons.
+ * `checkable`: each row has a tick box and `order()` returns only the ticked apps.
+ */
+function orderList(apps, { checkable = false, label = (p) => p.name } = {}) {
+  const list = h('ol', { class: 'order-list', 'data-order-list': '' });
+  const renumber = () => [...list.children].forEach((li, i) => {
+    li.querySelector('[data-order-n]').textContent = `${i + 1}.`;
+    li.querySelector('[data-move="up"]').disabled = i === 0;
+    li.querySelector('[data-move="down"]').disabled = i === list.children.length - 1;
+  });
+  const move = (li, d) => {
+    const to = d < 0 ? li.previousElementSibling : li.nextElementSibling?.nextElementSibling;
+    if (d < 0 && !to) return;
+    list.insertBefore(li, to);
+    renumber();
+    li.querySelector(`[data-move="${d < 0 ? 'up' : 'down'}"]`).focus();
+  };
+  for (const p of apps) {
+    const li = h('li', { class: 'order-row', 'data-app-id': p.id, 'data-app-name': p.name },
+      h('span', { class: 'muted small', 'data-order-n': '' }),
+      checkable ? h('input', { type: 'checkbox', value: p.id, 'aria-label': `Add ${p.name}` }) : null,
+      h('span', { class: 'grow' }, label(p)),
+      h('button', { class: 'btn small ghost', type: 'button', 'data-move': 'up', 'aria-label': `Move ${p.name} up`, title: 'Deploy earlier' }, '↑'),
+      h('button', { class: 'btn small ghost', type: 'button', 'data-move': 'down', 'aria-label': `Move ${p.name} down`, title: 'Deploy later' }, '↓'));
+    li.querySelector('[data-move="up"]').addEventListener('click', () => move(li, -1));
+    li.querySelector('[data-move="down"]').addEventListener('click', () => move(li, 1));
+    list.append(li);
+  }
+  renumber();
+  const order = () => [...list.children]
+    .filter((li) => !checkable || li.querySelector('input').checked)
+    .map((li) => apps.find((p) => p.id === li.dataset.appId));
+  return { el: list, order };
+}
+
 /** Names a virtual group and puts the chosen apps in it, in list order. */
 async function groupSelection(apps, btn, after) {
   const name = h('input', { id: 'virtual-group-name', autocomplete: 'off', required: true, maxlength: 64 });
+  const ordered = orderList(apps);
   const rollback = h('input', { type: 'checkbox', id: 'virtual-group-rollback', checked: true });
   const result = await modal((dlg) =>
     h('form', { method: 'dialog' },
       h('div', { class: 'dialog-body' },
         h('h2', {}, `Group ${apps.length} apps`),
-        h('p', { class: 'muted small' }, `${apps.map((p) => p.name).join(', ')}. They deploy together, in this order; you can reorder them on the group page.`),
+        h('p', { class: 'muted small' }, 'They deploy together, first to last. Use the arrows to choose which goes first; you can change it later on the group page.'),
+        ordered.el,
         h('div', { class: 'field' }, h('label', { for: 'virtual-group-name' }, 'Group name'), name),
         h('label', { class: 'small', for: 'virtual-group-rollback' }, rollback, ' When an app fails, roll back the apps already switched')),
       h('div', { class: 'form-actions' },
@@ -1522,7 +1579,7 @@ async function groupSelection(apps, btn, after) {
     name: name.value.trim(),
     virtual: true,
     rollback_on_failure: rollback.checked,
-    members: apps.map((p) => ({ project: p.id, watch_paths: [] })),
+    members: ordered.order().map((p) => ({ project: p.id, watch_paths: [] })),
   }), (g) => `Group ${g.name} created`);
   if (res) after();
 }
@@ -1760,10 +1817,24 @@ function groupFields(group = {}) {
 
 /** Apps that could join a group from `repo` @ `branch` (not in another group). */
 function eligibleApps(projects, repo, branch, groupId) {
-  const norm = (u) => String(u || '').trim().replace(/\/+$/, '').replace(/\.git$/, '').toLowerCase();
-  return projects.filter((p) => p.repository_url && !p.source_dir
-    && norm(p.repository_url) === norm(repo) && p.branch === (branch || 'main')
-    && (!p.group || p.group.id === groupId));
+  return projects.filter((p) => !notEligible(p, repo, branch, groupId));
+}
+
+/** The same repository however it is written: https, ssh (git@host:owner/repo) or ssh://, with or without .git. */
+function repoKey(url) {
+  const u = String(url || '').trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+  let m = u.match(/^(?:ssh:\/\/)?[\w.-]+@([^:/]+)[:/](?:\d+\/)?(.+)$/);
+  if (!m) m = u.match(/^[a-z+]+:\/\/(?:[^@/]+@)?([^:/]+)(?::\d+)?\/(.+)$/i);
+  return (m ? `${m[1]}/${m[2]}` : u).toLowerCase();
+}
+
+/** Why an app can't join a group from `repo` @ `branch`, or null when it can. */
+function notEligible(p, repo, branch, groupId) {
+  if (p.group && p.group.id !== groupId) return `already in group ${p.group.name}`;
+  if (!p.repository_url || p.source_dir) return 'deployed from a folder, not a repository';
+  if (repoKey(p.repository_url) !== repoKey(repo)) return 'deployed from a different repository';
+  if (p.branch !== (branch || 'main')) return `deploys branch ${p.branch}, not ${branch || 'main'}`;
+  return null;
 }
 
 async function newGroupPage(main, ctx) {
@@ -1771,11 +1842,12 @@ async function newGroupPage(main, ctx) {
   if (!ctx.alive()) return;
   const fields = groupFields();
   const picks = h('div', { 'data-group-picks': '' });
+  let ordered = null;
   const drawPicks = () => {
     const apps = eligibleApps(projects, fields.repo.value, fields.branch.value.trim(), null);
+    ordered = apps.length ? orderList(apps, { checkable: true, label: (p) => `${p.name}${p.source_subdir ? ` (${p.source_subdir})` : ''}` }) : null;
     replace(picks, apps.length
-      ? h('fieldset', { class: 'field' }, h('legend', {}, 'Apps (deployed in this order; set watch paths on the group page)'),
-        apps.map((p) => h('label', { class: 'small' }, h('input', { type: 'checkbox', value: p.id, 'aria-label': `Add ${p.name}` }), ` ${p.name}${p.source_subdir ? ` (${p.source_subdir})` : ''}`)))
+      ? h('fieldset', { class: 'field' }, h('legend', {}, 'Apps: tick the ones to add; they deploy first to last (set watch paths on the group page)'), ordered.el)
       : h('p', { class: 'muted small' }, 'No app is deployed from this repository and branch yet (apps from a server folder or in another group are not listed).'));
   };
   fields.repo.addEventListener('input', drawPicks);
@@ -1787,7 +1859,7 @@ async function newGroupPage(main, ctx) {
     onsubmit: async (e) => {
       e.preventDefault();
       const req = fields.read();
-      req.members = [...picks.querySelectorAll('input:checked')].map((i) => ({ project: i.value, watch_paths: [] }));
+      req.members = (ordered ? ordered.order() : []).map((p) => ({ project: p.id, watch_paths: [] }));
       const res = await run(save, () => api('POST', '/groups', req), (g) => `Group ${g.name} created`);
       if (res) go(`/groups/${enc(res.name)}`);
     },
@@ -1891,22 +1963,36 @@ async function groupPage(main, ctx, key) {
   };
 
   const addMemberForm = () => {
-    const apps = (group.virtual
-      ? projects.filter((p) => !p.group || p.group.id === group.id)
-      : eligibleApps(projects, group.repository_url, group.branch, group.id))
-      .filter((p) => !group.members.some((m) => m.project_id === p.id));
-    if (!apps.length) return h('p', { class: 'muted small' }, 'Other apps deployed from this repository and branch appear here to be added.');
-    const pick = h('select', { id: 'group-add', 'aria-label': 'App to add' }, apps.map((p) => h('option', { value: p.id }, p.name)));
+    // Every app that isn't a member yet is listed; ones that can't join are greyed out with the reason.
+    const why = (p) => (group.virtual
+      ? (p.group && p.group.id !== group.id ? `already in group ${p.group.name}` : null)
+      : notEligible(p, group.repository_url, group.branch, group.id));
+    const apps = projects.filter((p) => !group.members.some((m) => m.project_id === p.id));
+    if (!apps.length) return h('p', { class: 'muted small' }, 'Every app is already in this group.');
+    const ok = apps.filter((p) => !why(p));
+    if (!ok.length) {
+      return h('div', { class: 'muted small', 'data-add-blocked': '' },
+        h('p', {}, 'No other app can be added yet:'),
+        h('ul', {}, apps.map((p) => h('li', {}, `${p.name}: ${why(p)}`))));
+    }
+    const pick = h('select', { id: 'group-add', 'aria-label': 'App to add' },
+      apps.map((p) => h('option', { value: p.id, disabled: !!why(p) }, why(p) ? `${p.name} (${why(p)})` : p.name)));
+    pick.value = ok[0].id;
     const paths = h('input', { id: 'group-add-paths', class: 'mono', placeholder: 'watch paths, e.g. backend/**' });
+    const position = h('input', {
+      id: 'group-add-position', type: 'number', min: 1, max: group.members.length + 1, class: 'narrow',
+      placeholder: `Position (last = ${group.members.length + 1})`, 'aria-label': 'Place in the deploy order',
+    });
     const add = h('button', { class: 'btn', type: 'button', 'data-action': 'add-member' }, 'Add app');
     add.addEventListener('click', async () => {
       const res = await run(add, () => api('POST', `/groups/${enc(group.id)}/members`, {
         project: pick.value,
         watch_paths: paths.value.split(',').map((s) => s.trim()).filter(Boolean),
+        position: position.value ? Number(position.value) : null,
       }), 'App added');
       if (res) reload();
     });
-    return h('div', { class: 'row' }, pick, paths, add);
+    return h('div', { class: 'row' }, pick, group.virtual ? null : paths, position, add);
   };
 
   const groupSettingsCard = () => {
@@ -3819,7 +3905,7 @@ async function unlockAppDialog(after) {
       h('h2', {}, 'Unlock a hidden app'),
       h('p', { class: 'muted' }, 'Hidden apps are left out of every list. Enter the app\'s name and its hide password to see it until you sign out.'),
       h('div', { class: 'field' }, h('label', { for: 'unlock-name' }, 'App name'), nameIn),
-      h('div', { class: 'field' }, h('label', { for: 'unlock-password' }, 'Hide password'), passIn)),
+      h('div', { class: 'field' }, h('label', { for: 'unlock-password' }, 'Hide password'), withEye(passIn))),
     h('div', { class: 'form-actions' },
       h('button', { class: 'btn', value: 'cancel', type: 'submit', formnovalidate: true }, 'Cancel'),
       h('button', { class: 'btn primary', value: 'ok', type: 'submit', 'data-confirm': '' }, 'Unlock')));
@@ -3873,7 +3959,7 @@ function hideCard(ctx, rerender) {
     },
   },
   h('p', { class: 'muted small' }, 'Hide this app from every list, search and event feed. Anyone who wants to see it must enter the password (Overview → Unlock hidden app) in each new session.'),
-  h('div', { class: 'field' }, h('label', { for: 'hide-password' }, 'Password (at least 12 characters)'), passIn,
+  h('div', { class: 'field' }, h('label', { for: 'hide-password' }, 'Password (at least 12 characters)'), withEye(passIn),
     h('span', { class: 'hint' }, 'It cannot be recovered; keep it in a password manager.')),
   h('div', { class: 'form-actions' }, hideBtn));
   return h('section', { class: 'card', 'data-card': 'hide-app' }, cardHeader('Hide this app', 'app.hide'), form);
@@ -5472,9 +5558,9 @@ async function accountPage(main, ctx) {
   cardHeader('Password', 'account.password'),
   h('div', { class: 'card-body' },
     h('p', { class: 'muted small' }, `Signed in as ${session.name} (${session.role || 'viewer'}). Changing the password signs out every session.`),
-    h('div', { class: 'field' }, h('label', { for: 'pw-current' }, 'Current password'), current),
-    h('div', { class: 'field' }, h('label', { for: 'pw-new' }, 'New password'), next, h('span', { class: 'hint' }, 'At least 12 characters')),
-    h('div', { class: 'field' }, h('label', { for: 'pw-confirm' }, 'Repeat new password'), confirm),
+    h('div', { class: 'field' }, h('label', { for: 'pw-current' }, 'Current password'), withEye(current)),
+    h('div', { class: 'field' }, h('label', { for: 'pw-new' }, 'New password'), withEye(next), h('span', { class: 'hint' }, 'At least 12 characters')),
+    h('div', { class: 'field' }, h('label', { for: 'pw-confirm' }, 'Repeat new password'), withEye(confirm)),
     h('div', { class: 'form-actions' }, pwBtn)));
 
   // API tokens.
@@ -5710,7 +5796,7 @@ function assistantCard(ctx) {
         h('p', { class: 'small', 'data-assistant-version': '' }, s.version ? `Claude Code ${s.version}` : 'Claude Code is not installed yet.'),
         h('div', { class: 'field' },
           h('label', { for: 'assistant-key' }, 'Anthropic API key, or a token from "claude setup-token"'),
-          h('div', { class: 'row' }, key, save, s.credential ? remove : null),
+          h('div', { class: 'row' }, withEye(key), save, s.credential ? remove : null),
           h('span', { class: 'hint' }, s.credential ? `Stored (${s.credential === 'api_key' ? 'API key' : 'token'}), encrypted. It is never shown again.` : 'Stored encrypted on this server.')));
       actions.push(install, h('a', { class: 'btn primary', href: '#/assistant' }, 'Open chat'));
     }

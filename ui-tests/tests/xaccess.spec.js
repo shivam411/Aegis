@@ -135,6 +135,9 @@ test('a virtual group: remove an app, add it back, ungroup, from the overview', 
   for (const n of names) await page.locator(`[data-select="${n}"]`).check();
   await page.locator('[data-bulk="group"]').click();
   let dlg = page.locator('dialog[open]');
+  // Put the second app first in the deploy order.
+  await dlg.locator(`[data-app-name="${second}"] [data-move="up"]`).click();
+  await expect(dlg.locator('.order-row').first()).toHaveAttribute('data-app-name', second);
   await dlg.getByLabel('Group name').fill('tmp-virtual');
   await dlg.getByRole('button', { name: 'Create group' }).click();
   const card = page.locator('[data-group="tmp-virtual"]');
