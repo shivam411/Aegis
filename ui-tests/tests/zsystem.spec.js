@@ -84,7 +84,7 @@ test('delete server lists what is lost and needs the phrase typed', async ({ pag
 test('servers page lists this server and refuses an address nobody answers', async ({ page }) => {
   await login(page);
   await page.getByRole('link', { name: 'Servers' }).click();
-  await expect(page.getByRole('heading', { name: 'Servers' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Servers', exact: true })).toBeVisible();
   const row = page.locator('tr[data-server]').first();
   await expect(row).toContainText('this server');
   await expect(row).toContainText('online');
