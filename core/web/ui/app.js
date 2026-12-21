@@ -13,6 +13,25 @@ import { HELP, TOUR, DOCS_BASE } from './help.js';
 // ----------------------------------------------------------------------
 
 /** h('div', {class: 'x', onclick: fn}, 'text', child, [more]) */
+const EYE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.9 17.9A10.9 10.9 0 0 1 12 19C5 19 1 12 1 12a19.7 19.7 0 0 1 5.1-5.9M9.9 4.2A10.6 10.6 0 0 1 12 4c7 0 11 8 11 8a19.5 19.5 0 0 1-3.2 4.2M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="M1 1l22 22"/></svg>';
+
+/** Wraps a password input with an eye button that shows or hides what was typed. */
+function withEye(input) {
+  const btn = h('button', { class: 'eye', type: 'button', 'aria-label': 'Show password', 'aria-pressed': 'false', title: 'Show password', tabindex: '0' });
+  btn.innerHTML = EYE;
+  btn.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.innerHTML = show ? EYE_OFF : EYE;
+    btn.setAttribute('aria-pressed', String(show));
+    btn.setAttribute('aria-label', show ? 'Mask password' : 'Show password');
+    btn.title = show ? 'Mask password' : 'Show password';
+    input.focus();
+  });
+  return h('div', { class: 'pw-wrap' }, input, btn);
+}
+
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -139,6 +158,11 @@ class ApiError extends Error {
 }
 
 const state = {
+  // The server being managed: "local" (the one this dashboard is served from) or a server id.
+  // "all" shows every server on the Overview; with no choice made yet it is picked once a second server exists.
+  server: (() => { try { return localStorage.getItem('aegis.server') || 'local'; } catch { return 'local'; } })(),
+  serverChosen: (() => { try { return !!localStorage.getItem('aegis.server'); } catch { return true; } })(),
+  servers: [],
   session: null,
   csrf: null,
   projects: [],
@@ -149,9 +173,41 @@ const state = {
   shell: null,
 };
 
+/** What lives on the hub itself (accounts, tokens, the server list); everything else follows the chosen server. */
+const HUB_LOCAL = /^\/(auth|users|tokens|servers)(\/|$|\?)/;
+
+/** The URL for an API path, aimed at the server being managed. */
+function apiUrl(path) {
+  const scoped = state.server !== 'local' && state.server !== 'all' && !HUB_LOCAL.test(path);
+  return `/api/v1${scoped ? `/servers/${encodeURIComponent(state.server)}` : ''}${path}`;
+}
+
+/** Same for a full URL that starts with /api/v1 (streams). */
+function scopeUrl(url) {
+  return url.startsWith('/api/v1/') ? apiUrl(url.slice('/api/v1'.length)) : url;
+}
+
+function setServer(id) {
+  try { localStorage.setItem('aegis.server', id); } catch { /* private mode */ }
+  state.server = id;
+  state.serverChosen = true;
+}
+
+/** Opens a page on one server (from the all-servers overview). */
+function openOnServer(id, path) {
+  setServer(id);
+  location.hash = `#${path}`;
+  location.reload();
+}
+
 async function api(method, path, body) {
   const opts = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
-  if (method !== 'GET') {
+  if (method !== 'GET' && body instanceof Blob) {
+    // A file upload (a static site): sent as it is.
+    opts.headers['Content-Type'] = 'application/octet-stream';
+    opts.body = body;
+    if (state.csrf) opts.headers['X-CSRF-Token'] = state.csrf;
+  } else if (method !== 'GET') {
     // Every state-changing request must be JSON (see the server's request guard).
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body ?? {});
@@ -159,7 +215,7 @@ async function api(method, path, body) {
   }
   let res;
   try {
-    res = await fetch(`/api/v1${path}`, opts);
+    res = await fetch(apiUrl(path), opts);
   } catch {
     throw new ApiError(0, 'network', 'Could not reach the Aegis daemon');
   }
@@ -174,7 +230,10 @@ async function api(method, path, body) {
   }
   if (!res.ok) {
     const message = data?.error?.message || `${res.status} ${res.statusText}`;
-    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/password') signedOut();
+    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/password') {
+      if (data?.error?.code === 'session_replaced') state.signOutNotice = message;
+      signedOut();
+    }
     throw new ApiError(res.status, data?.error?.code, message);
   }
   return data;
@@ -384,7 +443,7 @@ const EVENT_TYPES = [
 
 function connectEvents() {
   if (state.events) return;
-  const source = new EventSource('/api/v1/events/stream');
+  const source = new EventSource(apiUrl('/events/stream'));
   state.events = source;
   const deliver = (msg) => {
     let event;
@@ -633,6 +692,7 @@ state.eventListeners.add((e) => {
 const ROUTES = [
   [/^\/?$/, overviewPage, 'overview'],
   [/^\/apps\/new$/, wizardPage, 'overview'],
+  [/^\/sites\/new$/, newSitePage, 'overview'],
   [/^\/apps\/([^/]+)(?:\/([a-z]+))?$/, appPage, 'overview'],
   [/^\/groups\/new$/, newGroupPage, 'overview'],
   [/^\/groups\/([^/]+)$/, groupPage, 'overview'],
@@ -641,6 +701,7 @@ const ROUTES = [
   [/^\/events$/, eventsPage, 'events'],
   [/^\/account$/, accountPage, 'account'],
   [/^\/system$/, systemPage, 'system'],
+  [/^\/servers$/, serversPage, 'servers'],
   [/^\/docker$/, dockerPage, 'docker'],
   [/^\/assistant$/, assistantPage, 'assistant'],
 ];
@@ -697,6 +758,8 @@ async function render() {
   }
 }
 
+const DOCS_SITE = 'https://shivam411.github.io/Aegis/';
+
 function shell(section) {
   if (!state.shell) {
     const nav = h('nav', { class: 'nav', 'aria-label': 'Main' },
@@ -704,13 +767,24 @@ function shell(section) {
       h('a', { href: '#/deployments', 'data-nav': 'deployments' }, 'Deployments'),
       h('a', { href: '#/events', 'data-nav': 'events' }, 'Events'),
       h('a', { href: '#/docker', 'data-nav': 'docker', hidden: true }, 'Docker'),
+      h('a', { href: '#/servers', 'data-nav': 'servers', hidden: true }, 'Servers'),
       h('a', { href: '#/system', 'data-nav': 'system', hidden: true }, 'System'),
       h('a', { href: '#/assistant', 'data-nav': 'assistant', hidden: true }, 'Assistant'),
-      h('a', { href: '#/account', 'data-nav': 'account' }, 'Account'));
+      h('a', { href: '#/account', 'data-nav': 'account' }, 'Account'),
+      // The documentation site, in a new tab.
+      h('a', { class: 'nav-docs', href: DOCS_SITE, target: '_blank', rel: 'noopener noreferrer', 'data-nav': 'docs' }, 'Docs ↗'));
     const main = h('main', { id: 'main' });
     const banner = h('div', { id: 'update-banner', class: 'update-banner', 'aria-live': 'polite' });
+    const switcher = h('select', { id: 'server-switch', class: 'server-switch', 'aria-label': 'Server', title: 'Server being managed', hidden: true });
+    switcher.addEventListener('change', () => {
+      setServer(switcher.value);
+      location.hash = '#/';
+      location.reload();
+    });
+    window.addEventListener('hashchange', updateServerBanner);
     const bar = h('header', { class: 'topbar' },
       h('a', { class: 'brand', href: '#/' }, h('img', { src: '/assets/favicon.svg', alt: '' }), h('span', {}, 'Aegis')),
+      switcher,
       nav,
       h('div', { class: 'topbar-actions' },
         h('span', { id: 'conn', class: 'pill warn live' }, 'Connecting'),
@@ -723,18 +797,74 @@ function shell(section) {
     state.shell = { root: h('div', {}, bar, banner, main), main };
     replace($('#app'), state.shell.root);
     refreshUpdate();
+    if (can('admin')) loadServers();
+    else if (state.server !== 'local') { setServer('local'); location.reload(); }
     // Shown to the owner once they have turned the assistant on.
     if (can('admin')) api('GET', '/system/assistant').then((r) => showAssistantNav(r.enabled)).catch(() => {});
   }
   for (const a of state.shell.root.querySelectorAll('[data-nav]')) {
     if (a.dataset.nav === 'docker') a.hidden = !state.session?.docker_access;
     if (a.dataset.nav === 'system') a.hidden = !can('admin');
+    if (a.dataset.nav === 'servers') a.hidden = !can('admin');
     if (a.dataset.nav === section) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
   replace(state.shell.main);
   window.scrollTo(0, 0);
   return state.shell.main;
+}
+
+/** Fills the server switcher; hidden until a second server exists. A server that was removed falls back to this one. */
+async function loadServers() {
+  let list;
+  try {
+    list = await api('GET', '/servers');
+  } catch {
+    return;
+  }
+  state.servers = list;
+  const sw = $('#server-switch');
+  if (!state.serverChosen && list.length > 1) {
+    // First time with several servers: start on the all-servers view.
+    state.server = 'all';
+    if (currentPath() === '/') render();
+  }
+  if (state.server !== 'local' && state.server !== 'all' && !list.some((x) => x.id === state.server)) {
+    setServer('local');
+    location.hash = '#/';
+    location.reload();
+    return;
+  }
+  if (sw) {
+    sw.hidden = list.length < 2;
+    replace(sw, [
+      h('option', { value: 'all' }, 'All servers'),
+      ...list.map((x) => h('option', { value: x.id }, `${x.name}${x.status === 'online' ? '' : ` (${x.status})`}`)),
+    ]);
+    sw.value = state.server;
+  }
+  const remote = list.find((x) => x.id === state.server && !x.local);
+  document.body.classList.toggle('remote-server', !!remote);
+  updateServerBanner();
+}
+
+/** A bar that says which server the page is acting on, whenever it isn't the obvious one. */
+function updateServerBanner() {
+  const remote = state.servers.find((x) => x.id === state.server && !x.local);
+  const hub = state.servers.find((x) => x.local);
+  let text = '';
+  if (remote) text = `Managing ${remote.name}${remote.url ? ` (${remote.url})` : ''}. Everything you do here happens on that server.`;
+  else if (state.server === 'all' && currentPath() !== '/' && hub) text = `Showing ${hub.name} only. Choose a server in the menu to manage another.`;
+  let tag = $('#server-banner');
+  if (!text) {
+    tag?.remove();
+    return;
+  }
+  if (!tag) {
+    tag = h('div', { id: 'server-banner', class: 'server-banner', role: 'status' });
+    $('#update-banner')?.before(tag);
+  }
+  tag.textContent = text;
 }
 
 function showAssistantNav(on) {
@@ -1147,6 +1277,10 @@ function loginPage() {
   endTour(false);
   state.shell = null;
   const error = h('div');
+  if (state.signOutNotice) {
+    append(error, h('div', { class: 'alert warn', role: 'status', 'data-session-replaced': '' }, state.signOutNotice));
+    state.signOutNotice = null;
+  }
   const username = h('input', { id: 'username', name: 'username', autocomplete: 'username', required: true, value: 'admin' });
   const password = h('input', { id: 'password', name: 'password', type: 'password', autocomplete: 'current-password', required: true, autofocus: true });
   const submit = h('button', { class: 'btn primary', type: 'submit' }, 'Sign in');
@@ -1169,7 +1303,7 @@ function loginPage() {
   },
   error,
   h('div', { class: 'field' }, h('label', { for: 'username' }, 'Username'), username),
-  h('div', { class: 'field' }, h('label', { for: 'password' }, 'Password'), password),
+  h('div', { class: 'field' }, h('label', { for: 'password' }, 'Password'), withEye(password)),
   submit);
   replace($('#app'), h('div', { class: 'login-wrap' },
     h('div', { class: 'login' },
@@ -1183,7 +1317,56 @@ function loginPage() {
 // Overview
 // ----------------------------------------------------------------------
 
+/** The Overview with several servers: every server's apps in one place. */
+async function fleetOverviewPage(main, ctx) {
+  const body = h('div', { 'data-fleet': '' }, h('p', { class: 'muted small' }, 'Asking every server…'));
+  append(main, pageHeader('All servers', 'servers',
+    can('admin') ? h('a', { class: 'btn', href: '#/servers' }, 'Manage servers') : null), body);
+  const load = async () => {
+  const servers = await api('GET', '/servers');
+  if (!ctx.alive()) return;
+  state.servers = servers;
+  const results = await Promise.all(servers.map(async (x) => {
+    if (x.status !== 'online') return { server: x, apps: [], error: x.error || x.status };
+    try {
+      return { server: x, apps: await api('GET', x.local ? '/projects' : `/servers/${enc(x.id)}/projects`) };
+    } catch (err) {
+      return { server: x, apps: [], error: err.message };
+    }
+  }));
+  if (!ctx.alive()) return;
+  const all = results.flatMap((r) => r.apps);
+  const running = all.filter((p) => p.process?.status === 'Running').length;
+  const stat = (label, value) => h('div', { class: 'card stat' }, h('div', { class: 'muted small' }, label), h('div', { class: 'big' }, String(value)));
+  replace(body,
+    h('div', { class: 'grid stats' },
+      stat('Servers online', `${results.filter((r) => !r.error).length} of ${results.length}`),
+      stat('Apps', all.length),
+      stat('Running', running)),
+    results.map(({ server, apps, error }) => h('section', { class: 'card', 'data-card': 'fleet-server', 'data-server': server.name },
+      h('div', { class: 'card-header' },
+        h('h2', {}, server.name), pill(error ? 'unreachable' : 'online', error ? 'warn' : 'ok'),
+        h('span', { class: 'muted small' }, server.version || ''),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn small', type: 'button', 'data-action': 'manage-server', onclick: () => openOnServer(server.id, '/') }, 'Manage this server')),
+      h('div', { class: 'card-body' },
+        error ? h('p', { class: 'muted small' }, error)
+          : !apps.length ? h('p', { class: 'muted small' }, 'No apps on this server.')
+            : h('table', { class: 'table' },
+              h('thead', {}, h('tr', {}, ['App', 'Status', 'Live', 'Memory · CPU', 'Domains'].map((t) => h('th', {}, t)))),
+              h('tbody', {}, apps.map((p) => h('tr', { 'data-app': p.name },
+                h('td', {}, h('a', { href: `#/apps/${enc(p.name)}`, onclick: (e) => { e.preventDefault(); openOnServer(server.id, `/apps/${enc(p.name)}`); } }, p.name)),
+                h('td', {}, processPill(p)),
+                h('td', { class: 'mono small' }, p.current_release || '–'),
+                h('td', { class: 'small' }, memberUsageText(p)),
+                h('td', { class: 'small' }, (p.domains || []).map((d) => d.domain).join(', ') || '–')))))))));
+  };
+  await load();
+  every(ctx, 15000, () => load().catch(() => {}));
+}
+
 async function overviewPage(main, ctx) {
+  if (state.server === 'all' && state.servers.length > 1) return fleetOverviewPage(main, ctx);
   const hostEl = h('div', { class: 'grid stats', id: 'host' });
   const appsEl = h('div', { id: 'apps' });
   const barEl = h('div', { id: 'apps-bar' });
@@ -1193,6 +1376,7 @@ async function overviewPage(main, ctx) {
     pageHeader('Overview', 'overview',
       h('button', { class: 'btn', type: 'button', 'data-action': 'unlock-app', onclick: () => unlockAppDialog(() => loadApps().catch(() => {})) }, 'Unlock hidden app'),
       can('admin') ? h('a', { class: 'btn', href: '#/groups/new', 'data-action': 'new-group' }, '+ New group') : null,
+      can('admin') ? h('a', { class: 'btn', href: '#/sites/new', 'data-action': 'new-site' }, '+ Static site') : null,
       h('a', { class: 'btn primary', href: '#/apps/new', 'data-requires': 'admin', 'data-tour': 'new-app' }, '+ New app')),
     h('div', { class: 'section-head' }, h('h2', {}, 'Server'), helpButton('overview.host')),
     hostEl,
@@ -1503,15 +1687,53 @@ async function bulkAction(action, apps, btn, reload, after) {
   reload().catch(() => {});
 }
 
+/**
+ * A list of apps in deploy order with Move up / Move down buttons.
+ * `checkable`: each row has a tick box and `order()` returns only the ticked apps.
+ */
+function orderList(apps, { checkable = false, label = (p) => p.name } = {}) {
+  const list = h('ol', { class: 'order-list', 'data-order-list': '' });
+  const renumber = () => [...list.children].forEach((li, i) => {
+    li.querySelector('[data-order-n]').textContent = `${i + 1}.`;
+    li.querySelector('[data-move="up"]').disabled = i === 0;
+    li.querySelector('[data-move="down"]').disabled = i === list.children.length - 1;
+  });
+  const move = (li, d) => {
+    const to = d < 0 ? li.previousElementSibling : li.nextElementSibling?.nextElementSibling;
+    if (d < 0 && !to) return;
+    list.insertBefore(li, to);
+    renumber();
+    li.querySelector(`[data-move="${d < 0 ? 'up' : 'down'}"]`).focus();
+  };
+  for (const p of apps) {
+    const li = h('li', { class: 'order-row', 'data-app-id': p.id, 'data-app-name': p.name },
+      h('span', { class: 'muted small', 'data-order-n': '' }),
+      checkable ? h('input', { type: 'checkbox', value: p.id, 'aria-label': `Add ${p.name}` }) : null,
+      h('span', { class: 'grow' }, label(p)),
+      h('button', { class: 'btn small ghost', type: 'button', 'data-move': 'up', 'aria-label': `Move ${p.name} up`, title: 'Deploy earlier' }, '↑'),
+      h('button', { class: 'btn small ghost', type: 'button', 'data-move': 'down', 'aria-label': `Move ${p.name} down`, title: 'Deploy later' }, '↓'));
+    li.querySelector('[data-move="up"]').addEventListener('click', () => move(li, -1));
+    li.querySelector('[data-move="down"]').addEventListener('click', () => move(li, 1));
+    list.append(li);
+  }
+  renumber();
+  const order = () => [...list.children]
+    .filter((li) => !checkable || li.querySelector('input').checked)
+    .map((li) => apps.find((p) => p.id === li.dataset.appId));
+  return { el: list, order };
+}
+
 /** Names a virtual group and puts the chosen apps in it, in list order. */
 async function groupSelection(apps, btn, after) {
   const name = h('input', { id: 'virtual-group-name', autocomplete: 'off', required: true, maxlength: 64 });
+  const ordered = orderList(apps);
   const rollback = h('input', { type: 'checkbox', id: 'virtual-group-rollback', checked: true });
   const result = await modal((dlg) =>
     h('form', { method: 'dialog' },
       h('div', { class: 'dialog-body' },
         h('h2', {}, `Group ${apps.length} apps`),
-        h('p', { class: 'muted small' }, `${apps.map((p) => p.name).join(', ')}. They deploy together, in this order; you can reorder them on the group page.`),
+        h('p', { class: 'muted small' }, 'They deploy together, first to last. Use the arrows to choose which goes first; you can change it later on the group page.'),
+        ordered.el,
         h('div', { class: 'field' }, h('label', { for: 'virtual-group-name' }, 'Group name'), name),
         h('label', { class: 'small', for: 'virtual-group-rollback' }, rollback, ' When an app fails, roll back the apps already switched')),
       h('div', { class: 'form-actions' },
@@ -1522,7 +1744,7 @@ async function groupSelection(apps, btn, after) {
     name: name.value.trim(),
     virtual: true,
     rollback_on_failure: rollback.checked,
-    members: apps.map((p) => ({ project: p.id, watch_paths: [] })),
+    members: ordered.order().map((p) => ({ project: p.id, watch_paths: [] })),
   }), (g) => `Group ${g.name} created`);
   if (res) after();
 }
@@ -1760,10 +1982,24 @@ function groupFields(group = {}) {
 
 /** Apps that could join a group from `repo` @ `branch` (not in another group). */
 function eligibleApps(projects, repo, branch, groupId) {
-  const norm = (u) => String(u || '').trim().replace(/\/+$/, '').replace(/\.git$/, '').toLowerCase();
-  return projects.filter((p) => p.repository_url && !p.source_dir
-    && norm(p.repository_url) === norm(repo) && p.branch === (branch || 'main')
-    && (!p.group || p.group.id === groupId));
+  return projects.filter((p) => !notEligible(p, repo, branch, groupId));
+}
+
+/** The same repository however it is written: https, ssh (git@host:owner/repo) or ssh://, with or without .git. */
+function repoKey(url) {
+  const u = String(url || '').trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+  let m = u.match(/^(?:ssh:\/\/)?[\w.-]+@([^:/]+)[:/](?:\d+\/)?(.+)$/);
+  if (!m) m = u.match(/^[a-z+]+:\/\/(?:[^@/]+@)?([^:/]+)(?::\d+)?\/(.+)$/i);
+  return (m ? `${m[1]}/${m[2]}` : u).toLowerCase();
+}
+
+/** Why an app can't join a group from `repo` @ `branch`, or null when it can. */
+function notEligible(p, repo, branch, groupId) {
+  if (p.group && p.group.id !== groupId) return `already in group ${p.group.name}`;
+  if (!p.repository_url || p.source_dir) return 'deployed from a folder, not a repository';
+  if (repoKey(p.repository_url) !== repoKey(repo)) return 'deployed from a different repository';
+  if (p.branch !== (branch || 'main')) return `deploys branch ${p.branch}, not ${branch || 'main'}`;
+  return null;
 }
 
 async function newGroupPage(main, ctx) {
@@ -1771,11 +2007,12 @@ async function newGroupPage(main, ctx) {
   if (!ctx.alive()) return;
   const fields = groupFields();
   const picks = h('div', { 'data-group-picks': '' });
+  let ordered = null;
   const drawPicks = () => {
     const apps = eligibleApps(projects, fields.repo.value, fields.branch.value.trim(), null);
+    ordered = apps.length ? orderList(apps, { checkable: true, label: (p) => `${p.name}${p.source_subdir ? ` (${p.source_subdir})` : ''}` }) : null;
     replace(picks, apps.length
-      ? h('fieldset', { class: 'field' }, h('legend', {}, 'Apps (deployed in this order; set watch paths on the group page)'),
-        apps.map((p) => h('label', { class: 'small' }, h('input', { type: 'checkbox', value: p.id, 'aria-label': `Add ${p.name}` }), ` ${p.name}${p.source_subdir ? ` (${p.source_subdir})` : ''}`)))
+      ? h('fieldset', { class: 'field' }, h('legend', {}, 'Apps: tick the ones to add; they deploy first to last (set watch paths on the group page)'), ordered.el)
       : h('p', { class: 'muted small' }, 'No app is deployed from this repository and branch yet (apps from a server folder or in another group are not listed).'));
   };
   fields.repo.addEventListener('input', drawPicks);
@@ -1787,7 +2024,7 @@ async function newGroupPage(main, ctx) {
     onsubmit: async (e) => {
       e.preventDefault();
       const req = fields.read();
-      req.members = [...picks.querySelectorAll('input:checked')].map((i) => ({ project: i.value, watch_paths: [] }));
+      req.members = (ordered ? ordered.order() : []).map((p) => ({ project: p.id, watch_paths: [] }));
       const res = await run(save, () => api('POST', '/groups', req), (g) => `Group ${g.name} created`);
       if (res) go(`/groups/${enc(res.name)}`);
     },
@@ -1891,22 +2128,36 @@ async function groupPage(main, ctx, key) {
   };
 
   const addMemberForm = () => {
-    const apps = (group.virtual
-      ? projects.filter((p) => !p.group || p.group.id === group.id)
-      : eligibleApps(projects, group.repository_url, group.branch, group.id))
-      .filter((p) => !group.members.some((m) => m.project_id === p.id));
-    if (!apps.length) return h('p', { class: 'muted small' }, 'Other apps deployed from this repository and branch appear here to be added.');
-    const pick = h('select', { id: 'group-add', 'aria-label': 'App to add' }, apps.map((p) => h('option', { value: p.id }, p.name)));
+    // Every app that isn't a member yet is listed; ones that can't join are greyed out with the reason.
+    const why = (p) => (group.virtual
+      ? (p.group && p.group.id !== group.id ? `already in group ${p.group.name}` : null)
+      : notEligible(p, group.repository_url, group.branch, group.id));
+    const apps = projects.filter((p) => !group.members.some((m) => m.project_id === p.id));
+    if (!apps.length) return h('p', { class: 'muted small' }, 'Every app is already in this group.');
+    const ok = apps.filter((p) => !why(p));
+    if (!ok.length) {
+      return h('div', { class: 'muted small', 'data-add-blocked': '' },
+        h('p', {}, 'No other app can be added yet:'),
+        h('ul', {}, apps.map((p) => h('li', {}, `${p.name}: ${why(p)}`))));
+    }
+    const pick = h('select', { id: 'group-add', 'aria-label': 'App to add' },
+      apps.map((p) => h('option', { value: p.id, disabled: !!why(p) }, why(p) ? `${p.name} (${why(p)})` : p.name)));
+    pick.value = ok[0].id;
     const paths = h('input', { id: 'group-add-paths', class: 'mono', placeholder: 'watch paths, e.g. backend/**' });
+    const position = h('input', {
+      id: 'group-add-position', type: 'number', min: 1, max: group.members.length + 1, class: 'narrow',
+      placeholder: `Position (last = ${group.members.length + 1})`, 'aria-label': 'Place in the deploy order',
+    });
     const add = h('button', { class: 'btn', type: 'button', 'data-action': 'add-member' }, 'Add app');
     add.addEventListener('click', async () => {
       const res = await run(add, () => api('POST', `/groups/${enc(group.id)}/members`, {
         project: pick.value,
         watch_paths: paths.value.split(',').map((s) => s.trim()).filter(Boolean),
+        position: position.value ? Number(position.value) : null,
       }), 'App added');
       if (res) reload();
     });
-    return h('div', { class: 'row' }, pick, paths, add);
+    return h('div', { class: 'row' }, pick, group.virtual ? null : paths, position, add);
   };
 
   const groupSettingsCard = () => {
@@ -2053,6 +2304,29 @@ async function appPage(main, ctx, name, tab = 'deploy') {
 
 // --- Deploy tab --------------------------------------------------------
 
+/** A static site's way to deploy: upload the next version of its files. */
+function siteUploadCard(project, onDeploy) {
+  const file = h('input', { id: 'site-new-version', type: 'file', required: true, accept: '.html,.htm,.zip,.tar.gz,.tgz', 'aria-label': 'New version of the site' });
+  const btn = h('button', { class: 'btn primary', type: 'submit', 'data-action': 'upload-site' }, 'Upload and deploy');
+  return h('form', {
+    class: 'card',
+    'data-card': 'site-upload',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const f = file.files[0];
+      if (!f) return;
+      const res = await run(btn, () => api('PUT', `/sites/${enc(project.name)}?${new URLSearchParams({ filename: f.name })}`, f), 'Uploaded; deploying');
+      if (res) onDeploy(res.deployment_id);
+    },
+  },
+  cardHeader('Upload a new version', 'sites.upload'),
+  h('div', { class: 'card-body' },
+    h('p', { class: 'muted small' }, 'This is a static site: Aegis serves the files you upload. A new upload replaces the live files once it is healthy; the Releases tab can roll back.'),
+    h('div', { class: 'field' }, h('label', { for: 'site-new-version' }, 'Site files'), file,
+      h('span', { class: 'hint' }, 'One .html page, or a .zip or .tar.gz of the whole site with index.html at the top. Up to 50 MB.')),
+    h('div', { class: 'form-actions' }, btn)));
+}
+
 async function deployTab(body, ctx) {
   const project = ctx.project();
   const pipelineEl = h('div');
@@ -2091,7 +2365,9 @@ async function deployTab(body, ctx) {
     gitSource ? null : h('p', { class: 'muted small' }, `Copies the code in ${project.source_dir || 'the source directory'}.`),
     h('div', { class: 'form-actions' }, submit)));
 
-  append(body, h('div', { class: 'grid' }, form, updatesCard(ctx), instancesCard(ctx), pipelineEl));
+  const isSite = /static-serve/.test(project.settings?.start_command || '');
+  const upload = isSite ? siteUploadCard(project, (id) => showDeployment(id)) : null;
+  append(body, h('div', { class: 'grid' }, upload, isSite ? null : form, isSite ? null : updatesCard(ctx), instancesCard(ctx), pipelineEl));
 
   let current = null;
   const showDeployment = (id) => {
@@ -2717,7 +2993,7 @@ function logViewer(ctx, target, opts = {}) {
     queued = [];
     redraw();
     setStatus('Connecting', 'warn live');
-    source = new EventSource(opts.stream || `/api/v1/processes/${enc(target)}/logs/stream?lines=500`);
+    source = new EventSource(scopeUrl(opts.stream || `/api/v1/processes/${enc(target)}/logs/stream?lines=500`));
     source.addEventListener('open', () => setStatus('Live', 'ok live'));
     source.addEventListener('log', (m) => {
       try {
@@ -3819,7 +4095,7 @@ async function unlockAppDialog(after) {
       h('h2', {}, 'Unlock a hidden app'),
       h('p', { class: 'muted' }, 'Hidden apps are left out of every list. Enter the app\'s name and its hide password to see it until you sign out.'),
       h('div', { class: 'field' }, h('label', { for: 'unlock-name' }, 'App name'), nameIn),
-      h('div', { class: 'field' }, h('label', { for: 'unlock-password' }, 'Hide password'), passIn)),
+      h('div', { class: 'field' }, h('label', { for: 'unlock-password' }, 'Hide password'), withEye(passIn))),
     h('div', { class: 'form-actions' },
       h('button', { class: 'btn', value: 'cancel', type: 'submit', formnovalidate: true }, 'Cancel'),
       h('button', { class: 'btn primary', value: 'ok', type: 'submit', 'data-confirm': '' }, 'Unlock')));
@@ -3873,7 +4149,7 @@ function hideCard(ctx, rerender) {
     },
   },
   h('p', { class: 'muted small' }, 'Hide this app from every list, search and event feed. Anyone who wants to see it must enter the password (Overview → Unlock hidden app) in each new session.'),
-  h('div', { class: 'field' }, h('label', { for: 'hide-password' }, 'Password (at least 12 characters)'), passIn,
+  h('div', { class: 'field' }, h('label', { for: 'hide-password' }, 'Password (at least 12 characters)'), withEye(passIn),
     h('span', { class: 'hint' }, 'It cannot be recovered; keep it in a password manager.')),
   h('div', { class: 'form-actions' }, hideBtn));
   return h('section', { class: 'card', 'data-card': 'hide-app' }, cardHeader('Hide this app', 'app.hide'), form);
@@ -4701,7 +4977,7 @@ async function resourcesTab(body, ctx) {
     }, text)));
 
   // Live samples: extend the charts while the "Live" range is shown.
-  const stream = new EventSource(`/api/v1/metrics/stream?project=${enc(project.id)}`);
+  const stream = new EventSource(apiUrl(`/metrics/stream?project=${enc(project.id)}`));
   stream.addEventListener('sample', (m) => {
     let update;
     try {
@@ -5239,9 +5515,61 @@ async function deploymentPage(main, ctx, id) {
 // New app wizard
 // ----------------------------------------------------------------------
 
+/** Which server a new app or site goes on. Shown only when there are several. */
+function serverPicker() {
+  const real = state.servers.filter((x) => x.status === 'online');
+  if (real.length < 2) return null;
+  const current = state.server === 'all' ? (state.servers.find((x) => x.local)?.id ?? 'local') : state.server;
+  const sel = h('select', { id: 'target-server', 'aria-label': 'Server for this app' },
+    real.map((x) => h('option', { value: x.id, selected: x.id === current }, x.name)));
+  sel.value = current;
+  sel.addEventListener('change', () => {
+    setServer(sel.value);
+    location.reload();
+  });
+  return h('div', { class: 'field', 'data-target-server': '' }, h('label', { for: 'target-server' }, 'Server'), sel,
+    h('span', { class: 'hint' }, 'The app is created and deployed on this server.'));
+}
+
+/** Upload an HTML page or a zip of a site, and the domain to serve it on. */
+async function newSitePage(main, ctx) {
+  if (state.server === 'all') {
+    setServer(state.servers.find((x) => x.local)?.id ?? 'local');
+  }
+  const name = h('input', { id: 'site-name', required: true, autocomplete: 'off', placeholder: 'landing-page' });
+  const domain = h('input', { id: 'site-domain', class: 'mono', autocomplete: 'off', placeholder: 'www.example.com' });
+  const file = h('input', { id: 'site-file', type: 'file', required: true, accept: '.html,.htm,.zip,.tar.gz,.tgz' });
+  const error = h('div');
+  const btn = h('button', { class: 'btn primary', type: 'submit', 'data-action': 'create-site' }, 'Upload and deploy');
+  const form = h('form', {
+    class: 'card',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      replace(error);
+      const f = file.files[0];
+      if (!f) return;
+      const qs = new URLSearchParams({ name: name.value.trim(), filename: f.name });
+      if (domain.value.trim()) qs.set('domain', domain.value.trim());
+      const res = await run(btn, () => api('POST', `/sites?${qs}`, f), 'Site uploaded; deploying');
+      if (res) go(`/apps/${enc(res.project.name)}`);
+    },
+  },
+  cardHeader('Static site', 'sites.new'),
+  h('div', { class: 'card-body' },
+    error,
+    serverPicker(),
+    h('div', { class: 'field' }, h('label', { for: 'site-name' }, 'Site name'), name),
+    h('div', { class: 'field' }, h('label', { for: 'site-domain' }, 'Domain (optional)'), domain,
+      h('span', { class: 'hint' }, 'Point its DNS at this server. HTTPS is set up automatically once the domain resolves; you can add or change domains later on the app.')),
+    h('div', { class: 'field' }, h('label', { for: 'site-file' }, 'Site files'), file,
+      h('span', { class: 'hint' }, 'One .html page, or a .zip or .tar.gz of the whole site with index.html at the top. Up to 50 MB.')),
+    h('div', { class: 'form-actions' }, btn)));
+  append(main, h('a', { class: 'small', href: '#/' }, '← All apps'), pageHeader('New static site', 'sites'), form);
+}
+
 async function wizardPage(main, ctx) {
   const body = h('div');
-  append(main, h('a', { class: 'small', href: '#/' }, '← All apps'), pageHeader('New app', 'wizard'), body);
+  append(main, h('a', { class: 'small', href: '#/' }, '← All apps'), pageHeader('New app', 'wizard'), serverPicker(), body);
 
   // Step 1: where the code comes from.
   const kindGit = h('input', { type: 'radio', name: 'kind', value: 'git', checked: true });
@@ -5472,9 +5800,9 @@ async function accountPage(main, ctx) {
   cardHeader('Password', 'account.password'),
   h('div', { class: 'card-body' },
     h('p', { class: 'muted small' }, `Signed in as ${session.name} (${session.role || 'viewer'}). Changing the password signs out every session.`),
-    h('div', { class: 'field' }, h('label', { for: 'pw-current' }, 'Current password'), current),
-    h('div', { class: 'field' }, h('label', { for: 'pw-new' }, 'New password'), next, h('span', { class: 'hint' }, 'At least 12 characters')),
-    h('div', { class: 'field' }, h('label', { for: 'pw-confirm' }, 'Repeat new password'), confirm),
+    h('div', { class: 'field' }, h('label', { for: 'pw-current' }, 'Current password'), withEye(current)),
+    h('div', { class: 'field' }, h('label', { for: 'pw-new' }, 'New password'), withEye(next), h('span', { class: 'hint' }, 'At least 12 characters')),
+    h('div', { class: 'field' }, h('label', { for: 'pw-confirm' }, 'Repeat new password'), withEye(confirm)),
     h('div', { class: 'form-actions' }, pwBtn)));
 
   // API tokens.
@@ -5483,7 +5811,8 @@ async function accountPage(main, ctx) {
   const tokenName = h('input', { id: 'token-name', required: true, placeholder: 'ci-deploy', autocomplete: 'off' });
   const tokenScope = h('select', { id: 'token-scope' },
     h('option', { value: 'deploy' }, 'deploy (read and act)'),
-    h('option', { value: 'read' }, 'read (view only)'));
+    h('option', { value: 'read' }, 'read (view only)'),
+    h('option', { value: 'hub' }, 'hub (lets another Aegis manage this server; owner only)'));
   const tokenBtn = h('button', { class: 'btn primary', type: 'submit', 'data-action': 'create-token' }, 'Create token');
   const loadTokens = async () => {
     const tokens = (await api('GET', '/tokens')).filter((t) => !t.revoked);
@@ -5625,7 +5954,8 @@ async function accountPage(main, ctx) {
       admin ? backupCard : null,
       admin ? monitoringCard(ctx) : null,
       admin ? assistantCard(ctx) : null,
-      h('div', { class: 'grid two' }, pwForm, prefs)));
+      h('div', { class: 'grid two' }, pwForm, prefs),
+      devicesCard(ctx)));
   if (admin) await Promise.all([loadTokens(), loadBackups()]);
 }
 
@@ -5644,7 +5974,7 @@ function monitoringCard(ctx) {
     const dash = h('button', { class: 'btn', type: 'button', 'data-action': 'download-grafana' }, 'Download Grafana dashboard');
     dash.addEventListener('click', async () => {
       const res = await run(dash, async () => {
-        const r = await fetch('/api/v1/system/grafana-dashboard', { credentials: 'same-origin' });
+        const r = await fetch(apiUrl('/system/grafana-dashboard'), { credentials: 'same-origin' });
         if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
         return r.blob();
       });
@@ -5710,7 +6040,7 @@ function assistantCard(ctx) {
         h('p', { class: 'small', 'data-assistant-version': '' }, s.version ? `Claude Code ${s.version}` : 'Claude Code is not installed yet.'),
         h('div', { class: 'field' },
           h('label', { for: 'assistant-key' }, 'Anthropic API key, or a token from "claude setup-token"'),
-          h('div', { class: 'row' }, key, save, s.credential ? remove : null),
+          h('div', { class: 'row' }, withEye(key), save, s.credential ? remove : null),
           h('span', { class: 'hint' }, s.credential ? `Stored (${s.credential === 'api_key' ? 'API key' : 'token'}), encrypted. It is never shown again.` : 'Stored encrypted on this server.')));
       actions.push(install, h('a', { class: 'btn primary', href: '#/assistant' }, 'Open chat'));
     }
@@ -5830,6 +6160,145 @@ function appAccessPicker(apps, initial) {
   };
 }
 
+/**
+ * What a user may do on each other server: no access, or a role there for every
+ * app or only some. Saved as the user's grants on the hub.
+ */
+async function serverAccessDialog(u) {
+  const remote = state.servers.filter((x) => !x.local);
+  let current;
+  try {
+    current = (await api('GET', `/users/${enc(u.username)}/servers`)).grants;
+  } catch (err) {
+    toast(err.message, 'bad');
+    return;
+  }
+  // Each server's apps, to pick from (an offline server can only keep what it has).
+  const appsOf = {};
+  await Promise.all(remote.map(async (x) => {
+    try {
+      appsOf[x.id] = await api('GET', `/servers/${enc(x.id)}/projects`);
+    } catch {
+      appsOf[x.id] = null;
+    }
+  }));
+  const rows = remote.map((x) => {
+    const g = current.find((c) => c.server === x.id);
+    const role = h('select', { 'aria-label': `Role of ${u.username} on ${x.name}`, 'data-server-role': x.name },
+      h('option', { value: '' }, 'No access'),
+      ['viewer', 'deployer', 'admin'].map((r) => h('option', { value: r, selected: g?.role === r }, r)));
+    role.value = g?.role || '';
+    const all = h('input', { type: 'radio', name: `sa-${x.id}`, value: 'all', checked: !g || g.apps === null });
+    const some = h('input', { type: 'radio', name: `sa-${x.id}`, value: 'some', checked: !!g && g.apps !== null });
+    const apps = appsOf[x.id] || [];
+    const boxes = apps.map((a) => ({
+      id: a.id,
+      box: h('input', { type: 'checkbox', value: a.id, checked: !!g?.apps?.includes(a.id), 'aria-label': `Can see ${a.name} on ${x.name}` }),
+      name: a.name,
+    }));
+    const list = h('div', { class: 'app-access-list' },
+      boxes.length ? boxes.map((b) => h('label', { class: 'small' }, b.box, ' ', b.name)) : h('span', { class: 'muted small' }, appsOf[x.id] === null ? 'This server is not reachable right now.' : 'No apps yet.'));
+    const apply = () => { list.hidden = all.checked || !role.value; all.disabled = some.disabled = !role.value; };
+    role.addEventListener('change', apply);
+    all.addEventListener('change', apply);
+    some.addEventListener('change', apply);
+    apply();
+    return {
+      server: x,
+      el: h('fieldset', { class: 'field', 'data-server-access': x.name },
+        h('legend', {}, x.name),
+        h('div', { class: 'row' }, role,
+          h('label', { class: 'small' }, all, ' All apps'), h('label', { class: 'small' }, some, ' Only these apps')),
+        list),
+      read: () => (role.value ? { server: x.id, role: role.value, apps: all.checked ? null : boxes.filter((b) => b.box.checked).map((b) => b.id) } : null),
+    };
+  });
+  let grants = null;
+  const result = await modal(() => h('form', { method: 'dialog', onsubmit: () => { grants = rows.map((r) => r.read()).filter(Boolean); } },
+    h('div', { class: 'dialog-body' },
+      h('h2', {}, `Servers ${u.username} can use`),
+      h('p', { class: 'muted' }, 'Pick a role per server and which of its apps they may see; the role applies only there. Admins can use every server. Servers added later stay closed until you grant them.'),
+      rows.map((r) => r.el)),
+    h('div', { class: 'form-actions' },
+      h('button', { class: 'btn', value: 'cancel', type: 'submit', formnovalidate: true }, 'Cancel'),
+      h('button', { class: 'btn primary', value: 'ok', type: 'submit', 'data-confirm': '' }, 'Save'))));
+  if (result !== 'ok' || !grants) return false;
+  const done = await run(null, () => api('PUT', `/users/${enc(u.username)}/servers`, { grants }), `${u.username}: server access saved`);
+  return done !== undefined;
+}
+
+/** Where a user may sign in from, and how many addresses at once. */
+async function signInRulesDialog(u) {
+  let rules;
+  try {
+    rules = await api('GET', `/users/${enc(u.username)}/access`);
+  } catch (err) {
+    toast(err.message, 'bad');
+    return false;
+  }
+  let body = null;
+  const ips = h('textarea', { id: 'allowed-ips', rows: 4, spellcheck: false, placeholder: '203.0.113.7\n10.0.0.0/8', 'aria-describedby': 'allowed-ips-help' }, rules.allowed_ips.join('\n'));
+  const limitOn = h('input', { type: 'checkbox', id: 'limit-on', checked: rules.max_ips !== null });
+  const limit = h('input', { type: 'number', id: 'max-ips', min: 1, max: 99, value: rules.max_ips ?? 1, 'aria-label': 'Number of addresses signed in at once' });
+  limit.disabled = !limitOn.checked;
+  limitOn.addEventListener('change', () => { limit.disabled = !limitOn.checked; });
+  const result = await modal(() => h('form', {
+    method: 'dialog',
+    onsubmit: () => {
+      body = {
+        allowed_ips: ips.value.split(/[\s,]+/).filter(Boolean),
+        max_ips: limitOn.checked ? Number(limit.value) : null,
+      };
+    },
+  },
+  h('div', { class: 'dialog-body' },
+    h('h2', {}, `Sign-in rules for ${u.username}`),
+    h('div', { class: 'field' },
+      h('label', { for: 'allowed-ips' }, 'Allowed IP addresses'),
+      ips,
+      h('p', { id: 'allowed-ips-help', class: 'muted small' }, 'One address or range (CIDR) per line. Leave empty to allow any address. When set, this user can sign in, and keep using a session, only from these.')),
+    h('div', { class: 'field' },
+      h('label', { class: 'small' }, limitOn, ' Limit how many different IP addresses can be signed in at once'),
+      limit,
+      h('p', { class: 'muted small' }, 'A new sign-in from another address signs out the sessions of the addresses used longest ago. Several tabs or devices on one address count as one.'))),
+  h('div', { class: 'form-actions' },
+    h('button', { class: 'btn', value: 'cancel', type: 'submit', formnovalidate: true }, 'Cancel'),
+    h('button', { class: 'btn primary', value: 'ok', type: 'submit', 'data-confirm': '' }, 'Save'))));
+  if (result !== 'ok' || !body) return false;
+  const done = await run(null, () => api('PUT', `/users/${enc(u.username)}/access`, body), `${u.username}: sign-in rules saved`);
+  return done !== undefined;
+}
+
+/** The signed-in user's open sessions, with a way to end them. */
+function devicesCard(ctx) {
+  const list = h('div', { 'data-devices': '' });
+  const load = async () => {
+    const devices = await api('GET', '/auth/sessions');
+    if (!ctx.alive()) return;
+    replace(list, devices.length ? h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, ['Address', 'Browser', 'Signed in', 'Last active', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, devices.map((d) => h('tr', { 'data-device': d.ip },
+        h('td', { class: 'mono' }, d.ip || 'unknown', d.current ? [' ', pill('This device', 'info')] : null),
+        h('td', { class: 'small', title: d.user_agent }, (d.user_agent || '').replace(/\s*\(.*?\)\s*/g, ' ').trim().slice(0, 48) || '–'),
+        h('td', {}, timeEl(new Date(d.created_at * 1000).toISOString())),
+        h('td', {}, timeEl(new Date(d.last_seen * 1000).toISOString())),
+        h('td', { class: 'actions' }, d.current ? null : h('button', { class: 'btn small', type: 'button', 'data-action': 'end-session', onclick: async (e) => {
+          const done = await run(e.currentTarget, () => api('DELETE', `/auth/sessions/${enc(d.id)}`), 'Signed out');
+          if (done !== undefined) load().catch(() => {});
+        } }, 'Sign out')))))) : h('p', { class: 'muted small' }, 'No sessions.'));
+  };
+  load().catch(() => {});
+  const others = h('button', { class: 'btn', type: 'button', 'data-action': 'end-others', onclick: async (e) => {
+    const ok = await confirmDialog({ title: 'Sign out everywhere else?', message: 'Every other browser and device signed in as you is signed out. This one stays.', confirmLabel: 'Sign out others' });
+    if (!ok) return;
+    const done = await run(e.currentTarget, () => api('DELETE', '/auth/sessions/others'), 'Other sessions signed out');
+    if (done !== undefined) load().catch(() => {});
+  } }, 'Sign out all others');
+  return h('section', { class: 'card', 'data-card': 'devices' },
+    cardHeader('Signed-in devices', 'account.devices'),
+    h('div', { class: 'card-body' }, list, h('div', { class: 'form-actions' }, others)));
+}
+
 /** Admins: create users, change roles, reset passwords, delete users. */
 function usersCard(ctx, me) {
   const tbody = h('tbody');
@@ -5898,6 +6367,10 @@ function usersCard(ctx, me) {
         const done = await run(appsBtn, () => api('PUT', `/users/${enc(u.username)}`, fields), `${u.username}: apps saved`);
         if (done !== undefined) load().catch(() => {});
       });
+      const serversBtn = state.servers.some((x) => !x.local) && u.role !== 'admin'
+        ? h('button', { class: 'btn small', type: 'button', 'data-action': 'user-servers', onclick: () => serverAccessDialog(u) }, 'Servers')
+        : null;
+      const rulesBtn = h('button', { class: 'btn small', type: 'button', 'data-action': 'user-rules', onclick: () => signInRulesDialog(u) }, 'Sign-in rules');
       const dockerBox = h('input', { type: 'checkbox', checked: u.docker_access, disabled: u.owner, 'aria-label': `${u.username} can see Docker`, 'data-docker-access': u.username, title: u.owner ? 'The owner always has Docker access' : 'Can see Docker containers and their logs' });
       dockerBox.addEventListener('change', async () => {
         const done = await run(dockerBox, () => api('PUT', `/users/${enc(u.username)}`, { docker_access: dockerBox.checked }),
@@ -5907,10 +6380,10 @@ function usersCard(ctx, me) {
       return h('tr', { 'data-user': u.username },
         h('td', { 'data-label': 'User', class: 'mono' }, u.username, u.username === me ? h('span', { class: 'muted small' }, ' (you)') : null, u.owner ? [' ', pill('Owner', 'info')] : null),
         h('td', { 'data-label': 'Role' }, sel),
-        h('td', { 'data-label': 'Apps', title: u.all_apps ? '' : u.apps.join(', ') }, appsBtn),
+        h('td', { 'data-label': 'Apps', title: u.all_apps ? '' : u.apps.join(', ') }, appsBtn, serversBtn ? ' ' : null, serversBtn),
         h('td', { 'data-label': 'Docker' }, dockerBox),
         h('td', { 'data-label': 'Created' }, timeEl(u.created_at)),
-        h('td', { class: 'actions' }, resetBtn, ' ', deleteBtn));
+        h('td', { class: 'actions' }, rulesBtn, ' ', resetBtn, ' ', deleteBtn));
     }));
   };
 
@@ -5963,6 +6436,82 @@ function usersCard(ctx, me) {
 // ----------------------------------------------------------------------
 // System: updates and storage (admins)
 // ----------------------------------------------------------------------
+
+/** Servers: the ones this hub manages, and adding another. */
+async function serversPage(main, ctx) {
+  if (!can('admin')) {
+    append(main, h('p', {}, 'Only admins manage servers.'));
+    return;
+  }
+  const list = h('div', { 'data-servers': '' }, h('p', { class: 'muted small' }, 'Checking every server…'));
+  const draw = (servers) => {
+    state.servers = servers;
+    replace(list, h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, ['Server', 'Address', 'Status', 'Version', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, servers.map((x) => h('tr', { 'data-server': x.name },
+        h('td', {}, x.name, x.local ? h('span', { class: 'muted small' }, ' (this server)') : null, x.id === state.server ? h('span', { class: 'pill plain ok' }, 'managing') : null),
+        h('td', { class: 'mono small' }, x.url || 'this dashboard'),
+        h('td', {}, pill(x.status, x.status === 'online' ? 'ok' : x.status === 'offline' ? 'warn' : 'bad'), x.error ? h('div', { class: 'muted small' }, x.error) : null),
+        h('td', { class: 'mono small' }, x.version || '–'),
+        h('td', {}, h('div', { class: 'row' },
+          x.id === state.server ? null : h('button', { class: 'btn small', type: 'button', 'data-action': 'use-server', onclick: () => { setServer(x.id); location.hash = '#/'; location.reload(); } }, 'Manage'),
+          x.local ? null : h('button', { class: 'btn small danger', type: 'button', 'data-action': 'remove-server', onclick: () => removeServer(x) }, 'Remove'))))))));
+  };
+  const load = async () => {
+    const servers = await api('GET', '/servers');
+    if (ctx.alive()) {
+      draw(servers);
+      loadServers();
+    }
+  };
+  const removeServer = async (x) => {
+    const ok = await confirmDialog({
+      title: `Remove ${x.name}?`,
+      message: 'It is only removed from this list. Its apps keep running and it stays reachable on its own address.',
+      confirmLabel: 'Remove', danger: true,
+    });
+    if (!ok) return;
+    if (state.server === x.id) setServer('local');
+    const res = await run(null, () => api('DELETE', `/servers/${enc(x.id)}`), `${x.name} removed`);
+    if (res !== undefined) load();
+  };
+
+  const name = h('input', { id: 'server-name', required: true, maxlength: 64, placeholder: 'vps-frankfurt', autocomplete: 'off' });
+  const url = h('input', { id: 'server-url', required: true, class: 'mono', placeholder: 'https://aegis.vps2.example.com', autocomplete: 'off', spellcheck: 'false' });
+  const key = h('input', { id: 'server-key', required: true, type: 'password', class: 'mono', placeholder: 'aegis_…', autocomplete: 'off' });
+  const pin = h('input', { id: 'server-pin', class: 'mono', placeholder: 'optional: SHA-256 fingerprint of its certificate', autocomplete: 'off', spellcheck: 'false' });
+  const add = h('button', { class: 'btn primary', type: 'submit', 'data-action': 'add-server' }, 'Add server');
+  const form = h('form', {
+    class: 'card', 'data-card': 'add-server',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const res = await run(add, () => api('POST', '/servers', {
+        name: name.value.trim(), url: url.value.trim(), key: key.value.trim(), pin: pin.value.trim() || null,
+      }), (r) => `${r.name} added`);
+      if (res) {
+        form.reset();
+        load();
+      }
+    },
+  },
+  cardHeader('Add a server', 'servers'),
+  h('div', { class: 'card-body' },
+    h('p', { class: 'muted small' }, 'Install Aegis on the other VPS first. There, sign in as the owner and create an API token with scope "hub" (Account → API tokens), then paste its address and that key here. The key is stored encrypted and never shown again.'),
+    h('div', { class: 'field' }, h('label', { for: 'server-name' }, 'Name'), name),
+    h('div', { class: 'field' }, h('label', { for: 'server-url' }, 'Address'), url,
+      h('span', { class: 'hint' }, 'http:// only on a private network; use https:// across the internet.')),
+    h('div', { class: 'field' }, h('label', { for: 'server-key' }, 'Hub key'), withEye(key)),
+    h('div', { class: 'field' }, h('label', { for: 'server-pin' }, 'Certificate fingerprint'), pin,
+      h('span', { class: 'hint' }, 'Only for an https server with a self-signed certificate.')),
+    h('div', { class: 'form-actions' }, add)));
+
+  append(main, pageHeader('Servers', 'servers'),
+    h('div', { class: 'grid' },
+      h('section', { class: 'card', 'data-card': 'servers' }, cardHeader('Your servers', 'servers'), h('div', { class: 'card-body' }, list)),
+      form));
+  await load();
+  every(ctx, 15000, () => load().catch(() => {}));
+}
 
 async function systemPage(main, ctx) {
   if (!can('admin')) {

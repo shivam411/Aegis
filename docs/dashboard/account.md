@@ -18,6 +18,15 @@ The table lists each user with their **Role**, the **Apps** they can see, when t
 
 To add a user, enter a **Username** (lowercase letters, digits, `.`, `_` and `-`), pick a **Role**, choose which **Apps they can see** (all by default) and click **Add user**. The new user's random password is shown once.
 
+### Sign-in rules (optional)
+
+**Sign-in rules** beside a user sets two things, both off by default:
+
+- **Allowed IP addresses**: one address or CIDR range per line. When there is at least one, that user can sign in, and keep using a session, only from those addresses. Blocked sign-ins are recorded as `UserLoginBlockedByIp`. You cannot save a list that leaves out the address you are using yourself.
+- **Limit of different IP addresses signed in at once**: with a limit of 1, a new sign-in from another address signs out the sessions of the address used longest ago, and that browser sees "You were signed out because this account signed in from another address". Any number of tabs or devices behind one address count as one.
+
+Behind a reverse proxy the address is the one the proxy reports (`trust_proxy`), so rules are only as accurate as that setting. If someone locks themselves out, run `aegis-daemon admin clear-access --user NAME` on the server.
+
 ## API tokens
 
 Admins only. Tokens are for the CLI, scripts and CI. Send one as `Authorization: Bearer <token>`.
@@ -55,6 +64,10 @@ sudo systemctl start aegis
 ```
 
 The archive is checked first. The current database, key and releases are moved to a `pre-restore-…` folder in the data directory, not deleted. See [disaster recovery](../disaster_recovery.md).
+
+## Signed-in devices
+
+Every browser or device signed in as you, by IP address and browser, with when it signed in and was last used. **Sign out** ends one, **Sign out all others** keeps only this one.
 
 ## Password
 

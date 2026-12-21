@@ -15,13 +15,18 @@ mod backup;
 mod docker;
 mod domains;
 pub mod dto;
+mod fleet;
+mod fleet_client;
 mod groups;
 mod guard;
 mod jobs;
 mod metrics;
 mod resources;
+mod rules;
 mod server;
+mod sites;
 mod sources;
+pub mod static_site;
 pub mod storage;
 pub mod tls;
 mod ui;
@@ -35,7 +40,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, FromRequest, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
 use dto::*;
 use std::collections::VecDeque;
@@ -139,6 +144,10 @@ impl ApiError {
 
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    pub fn code(&self) -> &str {
+        self.code
     }
 
     pub fn forbidden(message: impl Into<String>) -> Self {
@@ -293,7 +302,12 @@ impl Modify for SecuritySchemes {
         metrics::prometheus_status, metrics::set_prometheus, metrics::grafana_dashboard,
         assistant::assistant_status, assistant::set_assistant, assistant::install_assistant,
         assistant::set_assistant_credential, assistant::ask_assistant,
-        server::server_summary, server::delete_server
+        server::server_summary, server::delete_server,
+        fleet::node_info, fleet::list_servers, fleet::add_server, fleet::remove_server,
+        fleet::get_grants, fleet::set_grants,
+        rules::my_sessions, rules::end_session, rules::end_other_sessions,
+        rules::get_rules, rules::set_rules,
+        sites::create_site, sites::update_site
     ),
     components(schemas(
         StatusDto, ProjectDto, ScheduleDto, ProcessDto, InstanceDto, StandbyDto, ReleaseDto,
@@ -315,7 +329,7 @@ impl Modify for SecuritySchemes {
         SetSecretRequest, SecretSaved, DiffLineDto, ConfigPreviewDto, WebhookDeliveryDto,
         WebhookStatusDto, backup::BackupDto, backup::CreateBackupRequest,
         update::UpdateStatusDto, update::LatestReleaseDto, update::LastUpdateDto,
-        update::ApplyUpdateRequest, metrics::PrometheusDto, metrics::SetPrometheusRequest, assistant::AssistantDto, assistant::SetAssistantRequest, assistant::AssistantCredentialRequest, assistant::AssistantChatRequest, assistant::AssistantReplyDto, server::ServerSummaryDto, server::DeleteServerRequest, server::DeletedServerDto, sources::DeployKeyDto, sources::CreateDeployKeyRequest,
+        update::ApplyUpdateRequest, metrics::PrometheusDto, metrics::SetPrometheusRequest, assistant::AssistantDto, assistant::SetAssistantRequest, assistant::AssistantCredentialRequest, assistant::AssistantChatRequest, assistant::AssistantReplyDto, server::ServerSummaryDto, server::DeleteServerRequest, server::DeletedServerDto, fleet::NodeInfoDto, fleet::ServerDto, fleet::AddServerRequest, fleet::GrantDto, fleet::GrantsRequest, rules::RulesDto, rules::DeviceDto, sites::SiteResponse, sources::DeployKeyDto, sources::CreateDeployKeyRequest,
         sources::AccessCheckDto, sources::CheckAccessRequest, sources::ScanInfoDto,
         sources::ScanRequest, sources::ScanWarningDto, sources::StartHintDto,
         sources::ScanCandidateDto, sources::ScanResultDto, sources::ImportAppRequest,
@@ -329,7 +343,7 @@ impl Modify for SecuritySchemes {
         updates::GroupUpdatesDto
     )),
     tags(
-        (name = "auth"), (name = "users"), (name = "access"), (name = "system"), (name = "projects"), (name = "deployments"),
+        (name = "auth"), (name = "servers"), (name = "sites"), (name = "users"), (name = "access"), (name = "system"), (name = "projects"), (name = "deployments"),
         (name = "processes"), (name = "events"), (name = "webhooks"), (name = "resources"),
         (name = "domains"), (name = "secrets"), (name = "backups"), (name = "sources"),
         (name = "groups"), (name = "jobs"), (name = "docker")
@@ -355,6 +369,21 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/auth/session", get(auth::session_info))
         .route("/auth/password", post(auth::change_password))
+        .route(
+            "/sites",
+            post(sites::create_site).layer(DefaultBodyLimit::max(sites::BODY_LIMIT)),
+        )
+        .route(
+            "/sites/:project",
+            put(sites::update_site).layer(DefaultBodyLimit::max(sites::BODY_LIMIT)),
+        )
+        .route("/auth/sessions", get(rules::my_sessions))
+        .route("/auth/sessions/:id", delete(rules::end_session))
+        .route("/auth/sessions/others", delete(rules::end_other_sessions))
+        .route(
+            "/users/:user/access",
+            get(rules::get_rules).put(rules::set_rules),
+        )
         .route("/tokens", get(auth::list_tokens).post(auth::create_token))
         .route("/tokens/:id", delete(auth::revoke_token))
         .route("/users", get(users::list_users).post(users::create_user))
@@ -382,6 +411,14 @@ pub fn router(state: AppState) -> Router {
             put(assistant::set_assistant_credential),
         )
         .route("/system/assistant/chat", post(assistant::ask_assistant))
+        .route("/system/fleet", get(fleet::node_info))
+        .route("/servers", get(fleet::list_servers).post(fleet::add_server))
+        .route("/servers/:server", delete(fleet::remove_server))
+        .route(
+            "/users/:user/servers",
+            get(fleet::get_grants).put(fleet::set_grants),
+        )
+        .route("/servers/:server/*rest", any(fleet::proxy))
         .route("/system/server", get(server::server_summary))
         .route("/system/server/delete", post(server::delete_server))
         .route("/system/storage", get(storage::storage))

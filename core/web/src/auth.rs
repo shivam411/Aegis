@@ -56,18 +56,25 @@ impl Principal {
 pub enum Credential {
     Token(String),
     Session(String),
+    /// A hub's key, with the apps the hub says this user may see (`None`: all).
+    Hub {
+        token: String,
+        apps: Option<Vec<String>>,
+    },
 }
 
 impl Credential {
     pub async fn still_valid(&self, auth: &aegis_auth::AuthStore) -> bool {
         match self {
-            Self::Token(t) => matches!(auth.authenticate_token(t).await, Ok(Some(_))),
+            Self::Token(t) | Self::Hub { token: t, .. } => {
+                matches!(auth.authenticate_token(t).await, Ok(Some(_)))
+            }
             Self::Session(s) => matches!(auth.session(s).await, Ok(Some(_))),
         }
     }
 }
 
-fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(crate) fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -89,20 +96,31 @@ pub(crate) async fn authenticate(
     headers: &HeaderMap,
 ) -> Result<Option<(Principal, Credential)>, ApiError> {
     if let Some(token) = bearer(headers) {
-        return Ok(st
+        let Some(info) = st
             .auth
             .authenticate_token(token)
             .await
             .map_err(ApiError::internal)?
-            .map(|info| {
-                (
-                    Principal::Token {
-                        name: info.name,
-                        scope: info.scope,
-                    },
-                    Credential::Token(token.to_string()),
-                )
-            }));
+        else {
+            return Ok(None);
+        };
+        if info.scope == TokenScope::Hub {
+            let (principal, apps) = hub_principal(headers)?;
+            return Ok(Some((
+                principal,
+                Credential::Hub {
+                    token: token.to_string(),
+                    apps,
+                },
+            )));
+        }
+        return Ok(Some((
+            Principal::Token {
+                name: info.name,
+                scope: info.scope,
+            },
+            Credential::Token(token.to_string()),
+        )));
     }
     if let Some(cookie) = cookie_value(headers, SESSION_COOKIE) {
         return Ok(st
@@ -125,6 +143,49 @@ pub(crate) async fn authenticate(
     Ok(None)
 }
 
+/// The CSRF value a hub sends; a hub authenticates with a bearer key, which a
+/// browser cannot be tricked into sending, so this only keeps the checks uniform.
+pub(crate) const HUB_CSRF: &str = "hub";
+
+/// A hub acts for one of its own users: it names them and their role.
+fn hub_principal(headers: &HeaderMap) -> Result<(Principal, Option<Vec<String>>), ApiError> {
+    let actor = headers
+        .get("x-aegis-actor")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|a| !a.is_empty() && a.len() <= 64 && !a.chars().any(|c| c.is_control()));
+    let role = headers
+        .get("x-aegis-role")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Role::parse(v.trim()));
+    // `*` (or no header): every app; otherwise the project ids the user may see.
+    let apps = match headers.get("x-aegis-apps").and_then(|v| v.to_str().ok()) {
+        None | Some("*") => None,
+        Some(list) => Some(
+            list.split(',')
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+    };
+    match (actor, role) {
+        (Some(actor), Some(role)) => Ok((
+            Principal::User {
+                // Never equal to a local username, so local owner-only checks refuse it.
+                username: format!("{actor}@hub"),
+                role,
+                csrf_token: HUB_CSRF.to_string(),
+                expires_at: i64::MAX,
+            },
+            apps,
+        )),
+        _ => Err(ApiError::bad_request(
+            "A hub key needs the X-Aegis-Actor and X-Aegis-Role headers",
+        )),
+    }
+}
+
 /// Endpoints only a signed-in person may use, never an automation token.
 fn user_only(path: &str) -> bool {
     // /api/v1/projects/<project>/<section>/...
@@ -144,6 +205,10 @@ fn user_only(path: &str) -> bool {
         || path.starts_with("/api/v1/system/assistant")
         // Deleting every app (owner only, see server.rs).
         || path.starts_with("/api/v1/system/server")
+        // Managing other servers and reaching them through this one.
+        || path.starts_with("/api/v1/servers")
+        // New sites map a domain (not for tokens); updating one is allowed.
+        || path == "/api/v1/sites"
         // Disk use and cleanup; the server's Docker containers.
         || path.starts_with("/api/v1/system/storage")
         || path.starts_with("/api/v1/docker/")
@@ -199,6 +264,13 @@ pub(crate) fn required_role(method: &Method, path: &str) -> Role {
         ["auth", ..] => Role::Viewer,
         // Credentials and secret material, even to read.
         ["users" | "tokens" | "backups", ..] => Role::Admin,
+        // Listing, adding and removing servers is for admins. Anything under
+        // /servers/<server>/ is another server's API: the proxy checks the
+        // role that request needs there.
+        ["servers"] if read => Role::Viewer,
+        ["servers"] | ["servers", _] => Role::Admin,
+        ["servers", _, ..] => Role::Viewer,
+        ["system", "fleet"] => Role::Admin,
         ["projects", _, "secrets" | "webhook" | "deploy-key", ..] => Role::Admin,
         ["groups", _, "webhook", ..] => Role::Admin,
         // Scanning server folders, access checks and bulk import.
@@ -219,6 +291,8 @@ pub(crate) fn required_role(method: &Method, path: &str) -> Role {
         // but what this session sees.
         ["projects", _, "unlock" | "lock"] => Role::Viewer,
         ["projects", _, "deploy" | "rollback" | "verify"] => Role::Deployer,
+        // Uploading a new version of a site is a deploy; creating one (with a domain) is not.
+        ["sites", _] => Role::Deployer,
         ["projects", _, "jobs", _, "run"] => Role::Deployer,
         ["groups", _, "deploy" | "rollback"] => Role::Deployer,
         // "Check now" for new commits: reads the git server, changes nothing.
@@ -237,6 +311,18 @@ pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Ne
     let (principal, credential) = match authenticate(&st, req.headers()).await {
         Ok(Some(found)) => found,
         Ok(None) => {
+            // A cookie that was ended because the user signed in from too many
+            // addresses gets a reason the page can show.
+            if let Some(cookie) = cookie_value(req.headers(), SESSION_COOKIE) {
+                if st.auth.was_replaced(&cookie).await.unwrap_or(false) {
+                    return ApiError::new(
+                        StatusCode::UNAUTHORIZED,
+                        "session_replaced",
+                        "You were signed out because this account signed in from another address. Sign in again to continue.",
+                    )
+                    .into_response();
+                }
+            }
             let mut res = ApiError::unauthenticated(
                 "Sign in (POST /api/v1/auth/login) or send Authorization: Bearer <api token>",
             )
@@ -249,6 +335,23 @@ pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Ne
         }
         Err(e) => return e.into_response(),
     };
+
+    // A user with an allow list may only keep using a session from those addresses.
+    if let (Principal::User { username, .. }, Credential::Session(_)) = (&principal, &credential) {
+        let peer = req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0);
+        let ip = client_ip(&st, peer, req.headers());
+        if !st.auth.ip_allowed(username, &ip).await.unwrap_or(true) {
+            return ApiError::new(
+                StatusCode::FORBIDDEN,
+                "ip_not_allowed",
+                "This account may not be used from your IP address",
+            )
+            .into_response();
+        }
+    }
 
     let mutating = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     match &principal {
@@ -415,16 +518,39 @@ pub(crate) async fn login(
         .map_err(ApiError::internal)?
         .map(|u| u.role)
         .unwrap_or(Role::Viewer);
-    let session = st
+    if !st
         .auth
-        .create_session(&username)
+        .ip_allowed(&username, &ip)
+        .await
+        .map_err(ApiError::internal)?
+    {
+        audit(
+            &st,
+            format!("user:{}", username),
+            "UserLoginBlockedByIp",
+            json!({"username": username, "ip": ip}),
+        )
+        .await;
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "ip_not_allowed",
+            "This account may not sign in from your IP address",
+        ));
+    }
+    let agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let (session, replaced) = st
+        .auth
+        .create_session_from(&username, &ip, agent)
         .await
         .map_err(ApiError::internal)?;
     audit(
         &st,
         format!("user:{}", username),
         "UserLoggedIn",
-        json!({"username": username, "ip": ip}),
+        json!({"username": username, "ip": ip, "sessions_ended": replaced}),
     )
     .await;
 
@@ -597,10 +723,15 @@ pub(crate) async fn list_tokens(State(st): State<AppState>) -> ApiResult<Json<Ve
               (status = 400, body = ErrorBody)))]
 pub(crate) async fn create_token(
     State(st): State<AppState>,
+    Extension(principal): Extension<Principal>,
     ApiJson(req): ApiJson<CreateTokenRequest>,
 ) -> ApiResult<(StatusCode, Json<NewTokenDto>)> {
     let scope = TokenScope::parse(&req.scope)
-        .ok_or_else(|| ApiError::bad_request("scope must be \"read\" or \"deploy\""))?;
+        .ok_or_else(|| ApiError::bad_request("scope must be \"read\", \"deploy\" or \"hub\""))?;
+    if scope == TokenScope::Hub {
+        // A hub key can act as any user, so only the owner hands one out.
+        crate::assistant::require_owner(&st, &principal).await?;
+    }
     let created = st
         .auth
         .create_token(&req.name, scope)

@@ -2,7 +2,7 @@
 
 > Single-binary, event-sourced deployment daemon and process manager for a Linux server.
 
-Aegis deploys and supervises apps on a single VPS. Written in Rust, it provides health-checked deployments with automatic rollback, version retention, scheduled deploys, runtime detection, a web dashboard with live CPU/memory limits, and an authenticated HTTP API — all from one daemon with embedded SQLite.
+Aegis deploys and supervises apps on a VPS, or on several managed from one dashboard. Written in Rust, it provides health-checked deployments with automatic rollback, version retention, scheduled deploys, runtime detection, a web dashboard with live CPU/memory limits, and an authenticated HTTP API — all from one daemon with embedded SQLite.
 
 Aegis is pre-1.0 and early. What is tested in CI, and what isn't measured yet, is listed in the [scorecard](scorecard.md) and [feature maturity](feature_maturity.md) pages.
 
@@ -25,6 +25,8 @@ Aegis is pre-1.0 and early. What is tested in CI, and what isn't measured yet, i
 - [`agent.md`](../agent.md) — copy-paste prompts that let an AI coding agent install, migrate and manage Aegis
 - [Quickstart Tutorial](quickstart.md)
 - [Dashboard Guide](dashboard/README.md) — every page of the web dashboard, with screenshots
+- [Managing several servers](servers.md) — one dashboard for many VPS servers
+- [Static sites](static-sites.md) — upload HTML and a domain, nothing to run
 - [Architecture Deep Dive](architecture.md)
 - [Feature Maturity](feature_maturity.md) · [Scorecard](scorecard.md) · [Benchmarks & Soak Tests](benchmarks.md) · [Roadmap](public_roadmap.md)
 - [GitHub Repository](https://github.com/shivam411/Aegis)

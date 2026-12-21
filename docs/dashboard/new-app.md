@@ -2,6 +2,8 @@
 
 **+ New app** on the [Overview](overview.md) (or <kbd>n</kbd>) opens a two-step wizard. Admins only.
 
+With several [servers](../servers.md) a **Server** menu at the top picks where the app is created and deployed. For plain HTML use **+ Static site** instead ([static sites](../static-sites.md)).
+
 ## 1. Source
 
 ![Step 1: where the code comes from](../images/dashboard/new-app-source.png)

@@ -141,6 +141,12 @@ pub(crate) async fn visibility_for(
             .visibility(username, *role, cookie)
             .await
             .map_err(ApiError::internal),
+        (
+            _,
+            Credential::Hub {
+                apps: Some(ids), ..
+            },
+        ) => Ok(Visibility::only(ids.clone())),
         _ => Ok(Visibility::all()),
     }
 }
@@ -165,7 +171,7 @@ pub struct UnlockRequest {
 fn session_cookie(credential: &Credential) -> ApiResult<&str> {
     match credential {
         Credential::Session(cookie) => Ok(cookie),
-        Credential::Token(_) => Err(ApiError::forbidden(
+        Credential::Token(_) | Credential::Hub { .. } => Err(ApiError::forbidden(
             "This endpoint requires a signed-in user, not an API token",
         )),
     }

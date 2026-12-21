@@ -8,10 +8,21 @@ const APP_PORT = Number(process.env.AEGIS_E2E_APP_PORT || 18650);
 
 test.describe.configure({ mode: 'serial' });
 
+test('the eye button shows and hides the password', async ({ page }) => {
+  await page.goto('/');
+  const input = page.locator('#password');
+  await input.fill('secret-value');
+  await expect(input).toHaveAttribute('type', 'password');
+  await page.getByRole('button', { name: 'Show password' }).click();
+  await expect(input).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Mask password' }).click();
+  await expect(input).toHaveAttribute('type', 'password');
+});
+
 test('sign-in is required and wrong passwords are rejected', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
-  await page.getByLabel('Password').fill('not-the-password');
+  await page.getByLabel('Password', { exact: true }).fill('not-the-password');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('alert')).toContainText(/invalid|incorrect|wrong/i);
   await expect(page.getByRole('heading', { name: 'Overview' })).toHaveCount(0);

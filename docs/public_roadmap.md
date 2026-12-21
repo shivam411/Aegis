@@ -41,7 +41,7 @@ The detailed plan for the next phase (access control, canary deploys, observabil
 ---
 
 ## 🔵 LATER (Future Horizons)
-- **Multi-node fleet:** a remote node agent reusing the same control-plane API, with a server selector in the dashboard and rolling fleet updates.
+- **Fleet rollouts:** the server selector, per-server access and all-servers overview shipped in 1.0 ([servers](servers.md)); still to come are fleet-wide actions such as rolling updates.
 - **Plugin ecosystem:** more integrations on the event bus.
 - **Optional Prometheus `/metrics` endpoint.**
 - **AI operations assistant:** natural-language incident response.

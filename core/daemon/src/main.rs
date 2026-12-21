@@ -105,9 +105,13 @@ async fn shutdown_signal() {
 const USAGE: &str = "Usage:
   aegis-daemon [run]                     Start the daemon
   aegis-daemon check-config              Validate the configuration and exit
+  aegis-daemon static-serve [--root DIR]  Serve DIR (default: site) on $PORT; how uploaded static sites run
   aegis-daemon admin reset-password [--user NAME] [--stdin]
                                          Set a new password (random, or read from stdin) for
                                          NAME (default: admin) and sign out their sessions
+  aegis-daemon admin clear-access --user NAME
+                                         Remove a user's IP allow list and sign-in limit
+                                         (for when they locked themselves out)
   aegis-daemon admin create-user --name NAME [--role viewer|deployer|admin] [--stdin]
                                          Create a user (default role: viewer) with a random
                                          password, or one read from stdin
@@ -223,6 +227,19 @@ async fn run() -> Result<(), anyhow::Error> {
     if let ["-V" | "--version"] = args.as_slice() {
         println!("aegis-daemon {}", DAEMON_VERSION);
         return Ok(());
+    }
+    // An uploaded static site: needs no configuration, only a folder and $PORT.
+    if let ["static-serve", flags @ ..] = args.as_slice() {
+        let root = match flags {
+            ["--root", dir] => *dir,
+            [] => "site",
+            _ => anyhow::bail!("Usage: aegis-daemon static-serve [--root DIR]"),
+        };
+        let port: u16 = std::env::var("PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .ok_or_else(|| anyhow::anyhow!("PORT is not set"))?;
+        return aegis_web::static_site::serve(root.into(), port).await;
     }
     // 1. Load config. The daemon must not create aegis.toml itself: `aegis init`
     // owns that file, and a pre-existing daemon-only file made init skip writing
@@ -499,6 +516,22 @@ async fn admin(config: &Config, args: &[&str]) -> Result<(), anyhow::Error> {
                 println!("New password for '{}': {}", user, password);
                 println!("Their sessions were signed out.");
             }
+            Ok(())
+        }
+        ["clear-access", "--user", name] => {
+            if !auth.clear_user_rules(name).await? {
+                anyhow::bail!("No user named '{}'", name);
+            }
+            store
+                .append_event(
+                    "UserAccessRulesCleared",
+                    serde_json::json!({"username": name, "actor": "local-admin"}),
+                )
+                .await?;
+            println!(
+                "'{}' can sign in from any address again, with no session limit.",
+                name
+            );
             Ok(())
         }
         ["create-user", flags @ ..] => {

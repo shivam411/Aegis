@@ -31,6 +31,8 @@ Sign in as `admin`. The first password is in `<data_dir>/initial-admin-password`
 | [Events](events.md) | The audit log for the whole server. |
 | [Assistant](assistant.md) | Optional chat with Claude Code about your apps (owner only, off by default). |
 | [Account](account.md) | Password, theme, and for admins: users, API tokens, backups. |
+| [Servers](servers.md) | Manage several VPS servers from one dashboard (admins). |
+| [Static sites](static-sites.md) | Upload HTML or a zip and a domain; Aegis serves it (admins create, deployers update). |
 | [System](system.md) | Updates and storage cleanup (admins). |
 | [Docker](docker.md) | Server containers and their logs; owner only unless shared. |
 | [Monitoring](monitoring.md) | Optional Prometheus metrics and a Grafana dashboard (Account, admins). |
@@ -56,6 +58,7 @@ Admins manage roles, and which apps each account can see, under [Account → Use
 
 - **Live updates.** The pill at the top right says **Live** while the page receives changes as they happen. Nothing needs a reload. If it says **Reconnecting**, the connection dropped and the page is restoring it; when it's back, the page reloads its data.
 - **Help.** Every page and card has a small **?** button next to its title. It explains the section and links to the matching page of this guide. The **?** button at the top (or the <kbd>?</kbd> key) shows the keyboard shortcuts and can replay the tour. See [Tour and help](tour-and-help.md).
+- **Password fields** have an eye button to show what you typed.
 - **Dates** read `05 December 2026 14:30` (day, month name, year, 24-hour time, in your browser's time zone). Hover a time for the seconds.
 - **Light and dark theme.** The ◐ button at the top, or <kbd>t</kbd>, switches between them. Account → Appearance can also follow the system setting.
 - **Phones.** Every page works on a narrow screen. Tables turn into stacked rows.

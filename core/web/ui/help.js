@@ -440,6 +440,18 @@ export const HELP = {
     roles: 'Admins.',
     docs: 'system.md#storage',
   },
+  servers: {
+    title: 'Servers',
+    summary: 'Manage several VPS servers from this one dashboard. Each runs its own Aegis; this one (the hub) holds the list and your accounts and passes your actions on, using a hub key.',
+    controls: [
+      ['Server menu (top bar)', 'Appears with the second server. Choosing one makes every page show and change that server.'],
+      ['Add a server', 'Needs its address and a hub key: an API token with scope "hub", created by the owner on that server.'],
+      ['Manage', 'Switch to that server. A yellow bar reminds you while you are on another server.'],
+      ['Remove', 'Forgets the server here; its apps are not touched.'],
+    ],
+    roles: 'Admins. Only the owner adds or removes servers.',
+    docs: 'servers.md',
+  },
   'system.delete': {
     title: 'Delete server',
     summary: 'Removes every app and group from this server so it starts empty. You see what will be lost first and must type "delete server". Not possible while a deployment is running.',
@@ -511,6 +523,33 @@ export const HELP = {
     controls: [],
     roles: 'Everyone.',
     docs: 'account.md#password',
+  },
+  'sites.new': {
+    title: 'Static site',
+    summary: 'Serve plain HTML, CSS and images on a domain without writing a server. Upload one page or an archive of the whole site.',
+    controls: [
+      ['Site files', 'An .html page, or a .zip or .tar.gz with index.html at the top (one wrapping folder is fine).'],
+      ['Domain', 'Optional. Point its DNS at this server and HTTPS is set up automatically.'],
+    ],
+    roles: 'Admins create sites; deployers can upload new versions.',
+    docs: 'static-sites.md',
+  },
+  'sites.upload': {
+    title: 'Upload a new version',
+    summary: 'Replaces the site with the files you upload. The new version goes live once it answers a health check, and the old one stays available under Releases.',
+    controls: [],
+    roles: 'Deployers and admins. API tokens with deploy access can use PUT /api/v1/sites/<site> from CI.',
+    docs: 'static-sites.md',
+  },
+  'account.devices': {
+    title: 'Signed-in devices',
+    summary: 'Every browser or device signed in as you, by IP address. End one you do not recognise, or all the others at once.',
+    controls: [
+      ['Sign out', 'Ends that session; it is asked to sign in again.'],
+      ['Sign out all others', 'Keeps only this device signed in.'],
+    ],
+    roles: 'Everyone. An admin can also limit how many addresses may be signed in at once, and which addresses may sign in, per user (Users → Sign-in rules).',
+    docs: 'account.md#signed-in-devices',
   },
   'account.appearance': {
     title: 'Appearance & shortcuts',

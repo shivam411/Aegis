@@ -9,6 +9,16 @@ Aegis checks GitHub for new releases, shows a banner in the dashboard
 ("Aegis v0.8.0 is available (you run v0.7.0)"), and lets an admin upgrade from
 there. You can always upgrade from the shell instead.
 
+## Upgrading from 0.11 to 1.0
+
+Version 1.0 adds several servers in one dashboard, per-server access, static sites, IP allow lists and sign-in limits, signed-in devices and a Docs link. Nothing needs to change by hand:
+
+- The database migrations (`servers`, `server_grants`, session addresses, sign-in rules) run when the daemon starts, and are additive. Take a backup first as usual (Account → Backups).
+- With one server the dashboard looks as before. A server menu and the **All servers** overview appear after you add a second server ([servers](servers.md)).
+- Every sign-in rule is off by default; existing users keep their access. Users limited to some apps get no access to servers you add later until you grant it.
+- Sessions now record the address and browser they were opened from; sessions that existed before the upgrade show an empty address until they sign in again.
+- If you run behind a reverse proxy, check `trust_proxy` in `[web]` (see [security](security.md)): IP rules use the address the proxy reports.
+
 ## Update checks
 
 Every 12 hours (first about a minute after start) the daemon asks
