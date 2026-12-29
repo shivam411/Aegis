@@ -98,3 +98,13 @@ test('servers page lists this server and refuses an address nobody answers', asy
   await expect(page.locator('.toast', { hasText: /Can't reach the server|didn't answer/ })).toBeVisible();
   await expect(page.locator('tr[data-server]')).toHaveCount(1);
 });
+
+test('the sidebar shows the whole menu on a wide screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await login(page);
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  // A link that is only cut off by its container still counts as "visible",
+  // so check that the last ones are really in view.
+  await expect(nav.getByRole('link', { name: 'Account' })).toBeInViewport({ ratio: 1 });
+  await expect(nav.getByRole('link', { name: 'Docs' })).toBeInViewport({ ratio: 1 });
+});

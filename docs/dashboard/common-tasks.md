@@ -71,7 +71,7 @@ Details: [Resources](resources.md#limits).
 
 ## Delete an app (admin)
 
-1. **Settings → Danger zone** (bottom).
+1. **Settings → Danger zone** (bottom). In the Overview's list view, a row's **Delete** button does the same: skip to typing the name.
 2. **Delete app**, type the name, **Delete this app**. Tick **Keep the release directories and logs** to keep them.
 3. Processes stop and domains are freed; history stays in Events. See [Settings](settings.md#delete-the-app).
 

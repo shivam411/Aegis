@@ -105,6 +105,13 @@ test('switch to the list view and restart the selected apps', async ({ page }) =
   // A queued deployment unticks its app.
   await expect(page.locator('[data-selected-count]')).toHaveCount(0);
   await expect(page.locator(`[data-select="${name}"]`)).not.toBeChecked();
+
+  // A row's Delete asks for the app's name first; cancelling keeps the app.
+  await page.locator(`tr[data-app="${name}"] [data-action="delete-row"]`).click();
+  const dialog = page.locator('dialog[open]');
+  await expect(dialog.locator('[data-confirm]')).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator(`tr[data-app="${name}"]`)).toBeVisible();
   await page.locator('[data-view="grid"]').click();
   await expect(page.locator('table.apps-table')).toHaveCount(0);
 });

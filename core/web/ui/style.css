@@ -895,8 +895,13 @@ input[aria-invalid="true"] { border-color: var(--bad); }
   }
   .topbar .nav a { border-radius: var(--radius-sm); padding: 8px 12px; }
   .topbar .nav .nav-docs { margin-left: 0; margin-top: auto; border-top: 1px solid var(--border); border-radius: 0; padding-top: 12px; }
-  .topbar { padding-right: 20px; }
+  /* A backdrop filter would make the bar the box that the fixed sidebar is
+     placed in, squeezing the menu into the bar's own height. */
+  .topbar { padding-right: 20px; background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  /* The menu has left the bar, so push the actions back to the right edge. */
+  .topbar-actions { margin-left: auto; }
   .topbar .server-switch { margin-left: auto; }
+  .topbar .server-switch:not([hidden]) ~ .topbar-actions { margin-left: 0; }
   main, #update-banner, .server-banner { margin-left: 208px; }
   main { max-width: none; margin-right: 0; padding-left: 28px; padding-right: 28px; }
   main > * { max-width: 1200px; }
