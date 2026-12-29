@@ -731,7 +731,11 @@ impl ProjectionEngine {
                 let release_id = target_deployment(&st, &payload)
                     .and_then(|id| st.deployments.get_mut(&id))
                     .and_then(|dep| {
-                        dep.status = "Failed".to_string();
+                        // With the previous release restored this is already a
+                        // rollback: nobody should read `Failed` in the moment
+                        // before `DeploymentRolledBack` is recorded.
+                        let restored = string_field(&payload, "rolled_back_to").is_some();
+                        dep.status = if restored { "RolledBack" } else { "Failed" }.to_string();
                         dep.error = string_field(&payload, "reason");
                         dep.completed_at = Some(at);
                         dep.release_id
@@ -1371,6 +1375,19 @@ mod tests {
         let d = engine.get_deployment(&dep).unwrap();
         assert_eq!(d.status, "RolledBack");
         assert_eq!(d.error.as_deref(), Some("health check failed"));
+
+        // A failure that already restored the previous release never reads
+        // as `Failed`, not even before `DeploymentRolledBack` arrives.
+        let dep = DeploymentId::new();
+        engine.apply_event(&ev(
+            "DeploymentQueued",
+            serde_json::json!({"deployment_id": dep.to_string(), "project_id": p}),
+        ));
+        engine.apply_event(&ev(
+            "DeploymentFailed",
+            serde_json::json!({"deployment_id": dep.to_string(), "rolled_back_to": "r1"}),
+        ));
+        assert_eq!(engine.get_deployment(&dep).unwrap().status, "RolledBack");
     }
 
     #[test]

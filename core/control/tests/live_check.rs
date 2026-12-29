@@ -197,11 +197,22 @@ async fn a_live_url_that_is_not_up_rolls_the_release_back_and_keeps_the_status()
         Some("r1")
     );
 
-    let events = h
-        .control
-        .list_events(Some(&h.project_id), 1000)
-        .await
-        .unwrap();
+    // `DeploymentRolledBack` is recorded just after the status changes.
+    let mut events = Vec::new();
+    for _ in 0..50 {
+        events = h
+            .control
+            .list_events(Some(&h.project_id), 1000)
+            .await
+            .unwrap();
+        if events
+            .iter()
+            .any(|e| e.event_type == "DeploymentRolledBack")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let failure = events
         .iter()
         .find(|e| e.event_type == "DeploymentFailed")
