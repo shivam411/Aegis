@@ -1577,7 +1577,11 @@ function appsTable(projects, active, reload, sel) {
       h('td', { class: 'actions' },
         can('deployer') ? h('button', { class: 'btn small primary', type: 'button', 'data-action': 'deploy', onclick: (e) => quickDeploy(project, e.currentTarget) }, 'Deploy') : null,
         ' ', processButtons(project, reload),
-        ' ', h('a', { class: 'btn small ghost', href: `#/apps/${enc(project.name)}/logs` }, 'Logs')));
+        ' ', h('a', { class: 'btn small ghost', href: `#/apps/${enc(project.name)}/logs` }, 'Logs'),
+        ' ', can('admin') ? h('button', {
+          class: 'btn small danger', type: 'button', 'data-action': 'delete-row', 'aria-label': `Delete ${project.name}`,
+          onclick: async (e) => { if (await deleteApp(project, e.currentTarget)) reload(); },
+        }, 'Delete') : null));
   });
   return h('div', { class: 'table-wrap' }, h('table', { class: 'table stack apps-table', 'data-view': 'list' },
     h('thead', {}, h('tr', {},
@@ -4160,45 +4164,49 @@ function dangerCard(ctx) {
   const project = ctx.project();
   const deleteBtn = h('button', { class: 'btn danger', type: 'button', 'data-action': 'delete-app' }, 'Delete app');
   deleteBtn.addEventListener('click', async () => {
-    let keepReleases = false;
-    const result = await modal(() => {
-      const nameIn = h('input', { id: 'delete-confirm', class: 'mono', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'App name' });
-      const keep = h('input', { type: 'checkbox', id: 'delete-keep-releases', name: 'keep_releases' });
-      const ok = h('button', { class: 'btn danger solid', value: 'ok', type: 'submit', disabled: true, 'data-confirm': '' }, 'Delete this app');
-      nameIn.addEventListener('input', () => {
-        ok.disabled = nameIn.value.trim() !== project.name;
-      });
-      const form = h('form', {
-        method: 'dialog',
-        onsubmit: () => {
-          keepReleases = keep.checked;
-        },
-      },
-      h('div', { class: 'dialog-body' },
-        h('h2', {}, `Delete ${project.name}?`),
-        h('p', { class: 'muted' }, 'Its processes are stopped (requests in flight get the drain timeout to finish), and its domains, secrets, deploy key, webhook secret, schedule, releases and logs are removed. Its history stays in Events. This can\'t be undone.'),
-        (project.domains || []).length
-          ? h('p', { class: 'small' }, 'Domains that stop being served: ', project.domains.map((d, i) => [i ? ', ' : '', h('code', {}, d.domain)]))
-          : null,
-        h('label', { class: 'small', for: 'delete-keep-releases' }, keep, ' Keep the release directories and logs on the server'),
-        h('div', { class: 'field' }, h('label', { for: 'delete-confirm' }, 'Type ', h('code', {}, project.name), ' to confirm'), nameIn)),
-      h('div', { class: 'form-actions' },
-        h('button', { class: 'btn', value: 'cancel', type: 'submit', formnovalidate: true }, 'Cancel'),
-        ok));
-      setTimeout(() => nameIn.focus(), 0);
-      return form;
-    });
-    if (result !== 'ok') return;
-    const query = `confirm=${enc(project.name)}${keepReleases ? '&keep_releases=true' : ''}`;
-    const res = await run(deleteBtn, () => api('DELETE', `/projects/${enc(project.id)}?${query}`),
-      (r) => `Deleted ${r.name}${r.domains.length ? `; ${r.domains.join(', ')} can be used again` : ''}`);
-    if (res) go('/');
+    if (await deleteApp(project, deleteBtn)) go('/');
   });
   return h('section', { class: 'card danger-zone', 'data-card': 'danger-zone' },
     cardHeader('Danger zone', 'app.delete'),
     h('div', { class: 'card-body' },
       h('p', { class: 'muted small' }, 'Deleting the app stops it and removes its domains, secrets, deploy key, webhook secret, schedule and releases. Its name and domains can be used again right away. Not possible while a deployment is running.'),
       h('div', { class: 'form-actions' }, deleteBtn)));
+}
+
+/** Ask for the app's name, then delete it. Resolves to the result, or nothing if it wasn't deleted. */
+async function deleteApp(project, btn) {
+  let keepReleases = false;
+  const result = await modal(() => {
+    const nameIn = h('input', { id: 'delete-confirm', class: 'mono', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'App name' });
+    const keep = h('input', { type: 'checkbox', id: 'delete-keep-releases', name: 'keep_releases' });
+    const ok = h('button', { class: 'btn danger solid', value: 'ok', type: 'submit', disabled: true, 'data-confirm': '' }, 'Delete this app');
+    nameIn.addEventListener('input', () => {
+      ok.disabled = nameIn.value.trim() !== project.name;
+    });
+    const form = h('form', {
+      method: 'dialog',
+      onsubmit: () => {
+        keepReleases = keep.checked;
+      },
+    },
+    h('div', { class: 'dialog-body' },
+      h('h2', {}, `Delete ${project.name}?`),
+      h('p', { class: 'muted' }, 'Its processes are stopped (requests in flight get the drain timeout to finish), and its domains, secrets, deploy key, webhook secret, schedule, releases and logs are removed. Its history stays in Events. This can\'t be undone.'),
+      (project.domains || []).length
+        ? h('p', { class: 'small' }, 'Domains that stop being served: ', project.domains.map((d, i) => [i ? ', ' : '', h('code', {}, d.domain)]))
+        : null,
+      h('label', { class: 'small', for: 'delete-keep-releases' }, keep, ' Keep the release directories and logs on the server'),
+      h('div', { class: 'field' }, h('label', { for: 'delete-confirm' }, 'Type ', h('code', {}, project.name), ' to confirm'), nameIn)),
+    h('div', { class: 'form-actions' },
+      h('button', { class: 'btn', value: 'cancel', type: 'submit', formnovalidate: true }, 'Cancel'),
+      ok));
+    setTimeout(() => nameIn.focus(), 0);
+    return form;
+  });
+  if (result !== 'ok') return;
+  const query = `confirm=${enc(project.name)}${keepReleases ? '&keep_releases=true' : ''}`;
+  return run(btn, () => api('DELETE', `/projects/${enc(project.id)}?${query}`),
+    (r) => `Deleted ${r.name}${r.domains.length ? `; ${r.domains.join(', ')} can be used again` : ''}`);
 }
 
 // --- Repository and deploy key (Settings tab, wizard) ------------------
