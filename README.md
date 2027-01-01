@@ -8,7 +8,7 @@
 **Aegis** deploys and supervises apps on your own server. A single Rust daemon with embedded SQLite gives you health-checked deploys with automatic rollback, process supervision, a web dashboard and an HTTP API.
 
 > [!NOTE]
-> Aegis is pre-1.0 and early. Deploys, rollbacks, the HTTP API, the dashboard and resource limits are tested in CI on Linux; there are no production results yet. Benchmarks and a soak test run in CI on shared GitHub runners; see [benchmarks and soak tests](docs/benchmarks.md) for what they do and don't show. See the [scorecard](docs/scorecard.md) and [feature maturity](docs/feature_maturity.md).
+> Aegis 1.0 is young. Deploys, rollbacks, the HTTP API, the dashboard and resource limits are tested in CI on Linux; there are no production results yet. Benchmarks and a soak test run in CI on shared GitHub runners; see [benchmarks and soak tests](docs/benchmarks.md) for what they do and don't show. See the [scorecard](docs/scorecard.md) and [feature maturity](docs/feature_maturity.md).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/shivam411/Aegis/main/install.sh | bash
@@ -228,7 +228,7 @@ max_retained_versions = 2
 ## 🗺️ Roadmap
 
 > [!NOTE]
-> Aegis is pre-1.0 and has not had a beta yet. New architectural changes follow the [RFC Process](docs/rfcs/0001-rfc-process.md). Summary: [`public_roadmap.md`](docs/public_roadmap.md); detailed plan: [`roadmap_web_control_plane.md`](docs/roadmap_web_control_plane.md).
+> Aegis has not had a public beta yet. New architectural changes follow the [RFC Process](docs/rfcs/0001-rfc-process.md). Summary: [`public_roadmap.md`](docs/public_roadmap.md); detailed plan: [`roadmap_web_control_plane.md`](docs/roadmap_web_control_plane.md).
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
