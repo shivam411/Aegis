@@ -326,7 +326,8 @@ export const HELP = {
     summary: 'Deleting stops all processes (drain timeout applies) and domains, and removes secrets, deploy key, webhook secret, daily deploy and releases. Events stay. The name and domains can be reused at once; issued certificates are kept.',
     controls: [
       ['Delete app', 'Type the app\'s name. Not possible during a deployment.'],
-      ['Keep the release directories and logs', 'Leaves them in projects/<id> in the data directory.'],
+      ['Only remove from Aegis', 'The default. Release folders and logs stay in projects/<id> in the data directory.'],
+      ['Delete all files', 'Also deletes the release folders, logs and images. A source folder on the server is never touched.'],
     ],
     roles: 'Admins, signed in (not API tokens).',
     docs: 'settings.md#delete-the-app',

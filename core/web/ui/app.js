@@ -4178,7 +4178,13 @@ async function deleteApp(project, btn) {
   let keepReleases = false;
   const result = await modal(() => {
     const nameIn = h('input', { id: 'delete-confirm', class: 'mono', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'App name' });
-    const keep = h('input', { type: 'checkbox', id: 'delete-keep-releases', name: 'keep_releases' });
+    // Removing only from Aegis is the default: the files can be deleted later.
+    const mode = (id, checked, title, detail) => {
+      const input = h('input', { type: 'radio', name: 'delete-mode', id, checked });
+      return [input, h('label', { class: 'small', for: id }, input, ' ', h('strong', {}, title), ` ${detail}`)];
+    };
+    const [keep, keepRow] = mode('delete-remove-only', true, 'Only remove from Aegis.', 'Release folders and logs stay on the server.');
+    const [, filesRow] = mode('delete-all-files', false, 'Delete all files.', 'Release folders, logs and images are deleted too.');
     const ok = h('button', { class: 'btn danger solid', value: 'ok', type: 'submit', disabled: true, 'data-confirm': '' }, 'Delete this app');
     nameIn.addEventListener('input', () => {
       ok.disabled = nameIn.value.trim() !== project.name;
@@ -4195,7 +4201,8 @@ async function deleteApp(project, btn) {
       (project.domains || []).length
         ? h('p', { class: 'small' }, 'Domains that stop being served: ', project.domains.map((d, i) => [i ? ', ' : '', h('code', {}, d.domain)]))
         : null,
-      h('label', { class: 'small', for: 'delete-keep-releases' }, keep, ' Keep the release directories and logs on the server'),
+      h('fieldset', { class: 'env' }, h('legend', {}, 'Files on the server'), keepRow, filesRow,
+        project.source_dir ? h('p', { class: 'muted small' }, 'The source folder ', h('code', {}, project.source_dir), ' is never touched.') : null),
       h('div', { class: 'field' }, h('label', { for: 'delete-confirm' }, 'Type ', h('code', {}, project.name), ' to confirm'), nameIn)),
     h('div', { class: 'form-actions' },
       h('button', { class: 'btn', value: 'cancel', type: 'submit', formnovalidate: true }, 'Cancel'),

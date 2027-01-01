@@ -141,7 +141,7 @@ Fixed facts: project id (for CLI and API), runtime, **Process** or **Docker cont
 
 ## Delete the app
 
-**Danger zone** at the bottom: **Delete app** (admins). Type the app's name to enable **Delete this app**. Tick **Keep the release directories and logs on the server** to leave them in `<data_dir>/projects/<id>/` (delete later yourself).
+**Danger zone** at the bottom: **Delete app** (admins). Type the app's name to enable **Delete this app**. Choose **Only remove from Aegis** (the default) to leave release folders and logs in `<data_dir>/projects/<id>/` (delete later yourself), or **Delete all files** to remove them too. A source folder on the server is never touched.
 
 Deleting:
 
