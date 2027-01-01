@@ -9,6 +9,20 @@ Aegis checks GitHub for new releases, shows a banner in the dashboard
 ("Aegis v0.8.0 is available (you run v0.7.0)"), and lets an admin upgrade from
 there. You can always upgrade from the shell instead.
 
+## What changed in 1.0.x
+
+Nothing needs to change by hand for these; there are no new migrations.
+
+**1.0.2**
+
+- Deleting an app asks what to do with its files: **Only remove from Aegis** (the default; release folders and logs stay) or **Delete all files**. A source folder on the server is never touched.
+- A deployment that was rolled back no longer shows `Failed` for a moment first.
+
+**1.0.1**
+
+- Fixed: on wide screens the sidebar showed only **Overview**.
+- Admins can delete an app straight from its row in the Overview's list view.
+
 ## Upgrading from 0.11 to 1.0
 
 Version 1.0 adds several servers in one dashboard, per-server access, static sites, IP allow lists and sign-in limits, signed-in devices and a Docs link. Nothing needs to change by hand:
