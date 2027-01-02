@@ -341,6 +341,7 @@ mod tests {
             tag: tag.into(),
             name: tag.into(),
             html_url: String::new(),
+            notes: None,
             published_at: None,
             prerelease: pre,
             draft: false,

@@ -8026,6 +8026,13 @@
           "name": {
             "type": "string"
           },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The release notes (markdown)."
+          },
           "published_at": {
             "type": [
               "string",
@@ -10115,6 +10122,13 @@
           "update_available": {
             "type": "boolean",
             "description": "`latest` is newer than the running version."
+          },
+          "whats_new": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What changed in the running version, or since the version it was\nupdated from (markdown, from `CHANGELOG.md`)."
           }
         }
       },

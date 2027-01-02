@@ -235,11 +235,23 @@ jobs:
           fi
           AEGIS_INSTALL_SH_LIB=1 bash -c 'set -euo pipefail; source ./install.sh; verify_release_signature release-assets "$1"' check "${TAG}"
 
+      # The dashboard shows these notes as "What's new".
+      - name: Release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          awk -v head="## [${TAG#v}]" \
+            '/^## \[/ { on = index($0, head) == 1; next } on' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error title=No changelog entry::CHANGELOG.md has no '## [${TAG#v}]' section. Add one and tag again; nothing was published."
+            exit 1
+          fi
+
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ github.event.release.tag_name || github.ref_name }}
-          generate_release_notes: true
+          body_path: release-notes.md
           files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -14,6 +14,17 @@ test('admins see the new version and what upgrading does', async ({ page }) => {
     'https://github.com/shivam411/Aegis/releases/tag/v0.99.0',
   );
 
+  // The new release's notes open in the dashboard, and markup in them stays text.
+  await banner.getByRole('button', { name: "What's new" }).click();
+  const notes = page.locator('dialog[open]');
+  await expect(notes).toContainText("What's new in v0.99.0");
+  await expect(notes.locator('li strong')).toHaveText('Faster deploys');
+  await expect(notes.locator('li code')).toHaveText('demo');
+  await expect(notes).toContainText('<img src=x');
+  await expect(notes.locator('img')).toHaveCount(0);
+  await notes.getByRole('button', { name: 'Close' }).click();
+  await expect(notes).toHaveCount(0);
+
   // The API agrees, and says how an update would be installed here.
   const status = await page.evaluate(async () => (await fetch('/api/v1/system/update')).json());
   expect(status.update_available).toBe(true);

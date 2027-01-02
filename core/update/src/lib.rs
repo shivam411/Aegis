@@ -9,6 +9,7 @@
 //! bundled Mozilla roots). See docs/security.md.
 
 pub mod archive;
+pub mod changelog;
 pub mod checksum;
 pub mod helper;
 pub mod http;

@@ -857,6 +857,15 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .section-nav .btn[aria-current="true"] { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 .section-target { scroll-margin-top: 124px; }
 
+/* Release notes. */
+.whats-new { max-height: min(60vh, 34rem); overflow-y: auto; }
+@media (max-width: 720px) { .whats-new { max-height: calc(100dvh - 190px); } }
+.whats-new h3 { margin: 24px 0 4px; font-size: 15px; font-weight: 650; }
+.whats-new h3:first-child { margin-top: 8px; }
+.whats-new h4 { margin: 12px 0 4px; font-size: 13px; color: var(--text-muted); }
+.whats-new ul { margin: 4px 0; padding-left: 20px; }
+.whats-new li { margin: 4px 0; }
+
 /* Password fields with an eye button. */
 .pw-wrap { position: relative; display: flex; align-items: center; flex: 1 1 auto; }
 .pw-wrap input { width: 100%; padding-right: 2.5rem; }

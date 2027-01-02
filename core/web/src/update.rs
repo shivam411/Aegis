@@ -23,6 +23,8 @@ pub struct LatestReleaseDto {
     pub name: String,
     /// The release page with its notes.
     pub url: String,
+    /// The release notes (markdown).
+    pub notes: Option<String>,
     /// RFC 3339.
     pub published_at: Option<String>,
 }
@@ -56,6 +58,9 @@ pub struct UpdateStatusDto {
     /// Why the last check failed (checks are retried later).
     pub check_error: Option<String>,
     pub latest: Option<LatestReleaseDto>,
+    /// What changed in the running version, or since the version it was
+    /// updated from (markdown, from `CHANGELOG.md`).
+    pub whats_new: Option<String>,
     /// `latest` is newer than the running version.
     pub update_available: bool,
     /// How an update is installed here: `in_place` (Aegis replaces its own
@@ -104,8 +109,10 @@ impl From<UpdateStatus> for UpdateStatusDto {
                 version: r.tag,
                 name: r.name,
                 url: r.html_url,
+                notes: r.notes,
                 published_at: r.published_at,
             }),
+            whats_new: s.whats_new,
             update_available: s.update_available,
             mode: s.mode.as_str().to_string(),
             mode_detail: s.mode_detail,
@@ -163,6 +170,7 @@ fn not_configured(version: &str) -> UpdateStatusDto {
         checked_at: None,
         check_error: None,
         latest: None,
+        whats_new: aegis_update::changelog::whats_new(None, version),
         update_available: false,
         mode: "unsupported".into(),
         mode_detail: "Self-update is not available in this daemon.".into(),
