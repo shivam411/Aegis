@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 /// (`sha256sum * > SHA256SUMS` over every archive).
 pub const CHECKSUMS_ASSET: &str = "SHA256SUMS";
 
+/// Release notes longer than this are cut off.
+const MAX_NOTES_CHARS: usize = 20_000;
+
 /// A published release, reduced to what the updater needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
@@ -14,6 +17,9 @@ pub struct Release {
     pub name: String,
     /// The release page (release notes).
     pub html_url: String,
+    /// The release notes (markdown), when the release has any.
+    #[serde(default)]
+    pub notes: Option<String>,
     pub published_at: Option<String>,
     pub prerelease: bool,
     pub draft: bool,
@@ -78,6 +84,13 @@ pub fn parse_release(body: &str) -> anyhow::Result<Release> {
             .unwrap_or_else(|| tag.clone()),
         tag,
         html_url: text("html_url"),
+        notes: Some(
+            text("body")
+                .chars()
+                .take(MAX_NOTES_CHARS)
+                .collect::<String>(),
+        )
+        .filter(|n| !n.trim().is_empty()),
         published_at: value
             .get("published_at")
             .and_then(|v| v.as_str())
@@ -184,6 +197,9 @@ mod tests {
         assert_eq!(r.name, "Aegis 0.2.0");
         assert!(!r.prerelease && !r.draft);
         assert_eq!(r.assets.len(), 5);
+        assert_eq!(r.notes, None);
+        let noted = parse_release(r#"{"tag_name":"v1.0.0","body":"- new"}"#).unwrap();
+        assert_eq!(noted.notes.as_deref(), Some("- new"));
         assert!(r.asset(CHECKSUMS_ASSET).is_some());
         assert_eq!(tag_from_api(RELEASE).unwrap(), "v0.2.0");
         let err = tag_from_api(r#"{"message": "Not Found"}"#).unwrap_err();

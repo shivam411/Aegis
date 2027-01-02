@@ -12,6 +12,7 @@ const release = {
   published_at: '2026-10-01T00:00:00Z',
   draft: false,
   prerelease: false,
+  body: '### Added\n- **Faster deploys** for the `demo` app.\n- <img src=x onerror=alert(1)>',
   assets: [],
 };
 

@@ -118,6 +118,9 @@ pub struct UpdateStatus {
     pub checked_at: Option<String>,
     pub check_error: Option<String>,
     pub latest: Option<Release>,
+    /// Changelog of this version, or of everything since the version it was
+    /// updated from (markdown).
+    pub whats_new: Option<String>,
     pub update_available: bool,
     pub mode: InstallMode,
     /// What applying means on this machine, in a sentence.
@@ -299,6 +302,15 @@ impl UpdateManager {
                 .last_check
                 .as_ref()
                 .map(|c| c.release.clone()),
+            whats_new: crate::changelog::whats_new(
+                inner
+                    .persisted
+                    .last_update
+                    .as_ref()
+                    .filter(|u| u.to_version == self.settings.current_version)
+                    .map(|u| u.from_version.as_str()),
+                &self.settings.current_version,
+            ),
             update_available: newer.is_some(),
             mode,
             mode_detail: self.mode_detail(mode),

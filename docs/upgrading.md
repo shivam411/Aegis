@@ -9,6 +9,13 @@ Aegis checks GitHub for new releases, shows a banner in the dashboard
 ("Aegis v0.8.0 is available (you run v0.7.0)"), and lets an admin upgrade from
 there. You can always upgrade from the shell instead.
 
+## What's new
+
+Every release's changes are in [`CHANGELOG.md`](https://github.com/shivam411/Aegis/blob/main/CHANGELOG.md).
+In the dashboard, **What's new** on the update banner shows the new release's
+notes before you upgrade; after the upgrade the banner (and System → Updates)
+shows what changed since your old version.
+
 ## What changed in 1.0.x
 
 Nothing needs to change by hand for these; there are no new migrations.

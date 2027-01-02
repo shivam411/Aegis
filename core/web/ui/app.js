@@ -552,6 +552,65 @@ async function refreshUpdate() {
   else update.timer = setTimeout(refreshUpdate, 10 * 60 * 1000);
 }
 
+/**
+ * Release notes as elements. Only headings, bullet lists, paragraphs, bold
+ * and code are understood, and everything is set as text, never as HTML.
+ */
+function markdownBlocks(markdown) {
+  const inline = (text) => text
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .split(/(\*\*[^*]+\*\*|`[^`]+`)/)
+    .filter(Boolean)
+    .map((part) => {
+      if (part.startsWith('**') && part.endsWith('**')) return h('strong', {}, part.slice(2, -2));
+      if (part.startsWith('`') && part.endsWith('`')) return h('code', {}, part.slice(1, -1));
+      return part;
+    });
+  const blocks = [];
+  let list = null;
+  for (const raw of markdown.split('\n')) {
+    // Changelog dates (2027-01-02) read like the rest of the dashboard.
+    const line = raw.trim().replace(/^(## .*?) - (\d{4})-(\d\d)-(\d\d)$/,
+      (_, title, y, m, d) => `${title} - ${fmtDay(new Date(y, m - 1, d))}`);
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    const bullet = /^[-*]\s+(.*)$/.exec(line);
+    if (bullet) {
+      if (!list) blocks.push(list = h('ul', {}));
+      append(list, [h('li', {}, inline(bullet[1]))]);
+      continue;
+    }
+    list = null;
+    if (heading) blocks.push(h(heading[1].length <= 2 ? 'h3' : 'h4', {}, inline(heading[2])));
+    else if (line) blocks.push(h('p', {}, inline(line)));
+  }
+  return blocks;
+}
+
+function whatsNewDialog(title, markdown) {
+  return modal(() => h('form', { method: 'dialog' },
+    h('div', { class: 'dialog-body' }, h('h2', {}, title),
+      h('div', { class: 'whats-new', tabindex: 0 }, markdownBlocks(markdown))),
+    h('div', { class: 'form-actions' }, h('button', { class: 'btn primary', value: 'ok', type: 'submit', autofocus: true }, 'Close'))));
+}
+
+function whatsNewButton(title, markdown, small = true) {
+  return h('button', {
+    class: small ? 'btn small' : 'btn',
+    type: 'button',
+    'data-action': 'whats-new',
+    onclick: () => whatsNewDialog(title, markdown),
+  }, 'What\'s new');
+}
+
+/** Title for the running version's notes: after an upgrade they reach back
+ * to the old version. */
+function installedNotesTitle(s) {
+  const last = s.last_update;
+  return last && last.to_version === s.current_version
+    ? `What's new since v${last.from_version.replace(/^v/, '')}`
+    : `What's new in v${s.current_version}`;
+}
+
 function renderUpdateBanner() {
   const el = $('#update-banner');
   const s = update.status;
@@ -584,6 +643,7 @@ function renderUpdateBanner() {
       h('strong', {}, `Updated to v${s.current_version}`), ` (from v${s.last_update.from_version.replace(/^v/, '')}). `,
       s.last_update.signed_by ? `Signed by release key ${s.last_update.signed_by}. `
         : s.last_update.allow_unsigned ? 'Installed without a signature check (--allow-unsigned). ' : null,
+      s.whats_new ? [whatsNewButton(installedNotesTitle(s), s.whats_new), ' '] : null,
       h('button', { class: 'btn small', type: 'button', onclick: () => dismiss(updatedKey) }, 'Dismiss')));
     return;
   }
@@ -597,6 +657,7 @@ function renderUpdateBanner() {
     ` (you run v${s.current_version}). `,
     latest.url ? h('a', { href: latest.url, target: '_blank', rel: 'noopener noreferrer' }, 'Release notes') : null,
     ' ',
+    latest.notes ? [whatsNewButton(`What's new in ${latest.version}`, latest.notes), ' '] : null,
   ];
   if (admin) {
     if (s.can_apply) {
@@ -6607,8 +6668,10 @@ function updatesSystemCard(ctx) {
       if (s.can_apply && !busy) {
         actions.unshift(h('button', { class: 'btn primary', type: 'button', 'data-action': 'upgrade', onclick: (e) => upgradeNow(e.currentTarget) }, `Upgrade to ${s.latest.version}`));
       }
+      if (s.latest.notes) actions.push(whatsNewButton(`What's new in ${s.latest.version}`, s.latest.notes, false));
       if (s.latest.url) actions.push(h('a', { class: 'btn ghost', href: s.latest.url, target: '_blank', rel: 'noopener noreferrer' }, 'Release notes'));
     }
+    if (!s.update_available && s.whats_new) actions.push(whatsNewButton(installedNotesTitle(s), s.whats_new, false));
     replace(body,
       h('dl', { class: 'kv' },
         h('dt', {}, 'Running'), h('dd', {}, `v${s.current_version}`),

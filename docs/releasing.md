@@ -25,6 +25,16 @@ for the trust model.
 > unless an administrator runs `aegis-daemon self-update --allow-unsigned`
 > (or `install.sh --allow-unsigned`).
 
+## Release notes
+
+Before tagging `vX.Y.Z`, add a `## [X.Y.Z] - YYYY-MM-DD` section to
+[`CHANGELOG.md`](../CHANGELOG.md), with entries under `### Added`,
+`### Changed` or `### Fixed`, written for the people who run Aegis. The
+workflow publishes that section as the GitHub release notes and publishes
+nothing when it is missing. The file is also compiled into the daemon, which is
+how the dashboard's **What's new** lists everything since the old version after
+an upgrade.
+
 ## One-time setup
 
 Do this on a machine you trust, ideally offline, with
